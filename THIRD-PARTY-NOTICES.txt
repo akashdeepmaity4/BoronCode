@@ -1,0 +1,20 @@
+THIRD-PARTY SOFTWARE NOTICES AND INFORMATION
+
+BoronCode incorporates or bundles the following third-party software components, each governed by its respective license:
+
+1. Tiny C Compiler (TCC) 0.9.27 (LGPL-2.1)
+   - Website: https://bellard.org | Source: https://repo.or.cz
+   - Copyright (c) 2001-2004 Fabrice Bellard, 2004-2017 TinyCC Contributors
+   - The full GNU LGPL v2.1 text can be found in `static/vender/COPYING` or at https://gnu.org
+
+2. CodeJar (MIT License)
+   - Website: https://github.com/antonmedv/codejar
+   - Copyright (c) 2020 Anton Medvedev
+
+3. Prism.js (MIT License)
+   - Website: https://prismjs.com/
+   - Copyright (c) 2012 Lea Verou
+
+4. Flask & Pallets Dependencies (BSD-3-Clause License: Werkzeug, Jinja2, Click, ItsDangerous, MarkupSafe)
+   - Website: https://flask.palletsprojects.com/
+   - Copyright (c) 2010 Pallets
