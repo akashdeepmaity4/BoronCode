@@ -72,8 +72,6 @@
   <input type="file" id="folderPickerLocal" webkitdirectory directory multiple style="display: none;">
 
   <header class="app-header">
-    <span class="app-title">Boron Code</span>
-
     <!-- File Menu -->
     <div class="menu-dropdown-container">
       <button class="menu-item" id="file-menu-btn">File</button>
@@ -143,6 +141,7 @@
         <div class="dropdown-item" id="theme-tweaker-toggle"><span>Tweak Theme</span><span
             class="shortcut">&#9654;</span></div>
         <div id="theme-tweaker-panel" class="settings-subpanel theme-tweaker-panel hidden">
+          <div class="settings-group-label">Syntax colors</div>
           <div class="theme-tweaker-colors">
             <div class="setting-row"><label for="syntax-color-default">Default text</label><input type="color"
                 id="syntax-color-default" data-syntax-color="default" title="Fallback text color"></div>
@@ -190,6 +189,7 @@
         <div class="dropdown-item" id="font-settings-toggle"><span>Font Settings</span><span
             class="shortcut">&#9654;</span></div>
         <div id="font-settings-panel" class="settings-subpanel hidden">
+          <div class="settings-group-label">Editor font</div>
           <div class="setting-row">
             <label for="fontSizeInput">Size (px):</label>
             <input type="number" id="fontSizeInput" value="14" min="8" max="72">
@@ -212,6 +212,36 @@
         <div class="dropdown-item" data-action="faqs"><span>FAQs</span></div>
       </div>
     </div>
+
+    <div class="app-header-actions" id="appHeaderActions">
+      <button class="tool-icon" id="aiModalBtn" title="AI Model &amp; API Hub" aria-label="AI Model and API Hub">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="4" y="8" width="16" height="12" rx="3"></rect>
+          <circle cx="12" cy="3" r="1"></circle>
+          <path d="M12 4v4"></path>
+          <circle cx="9" cy="14" r="1"></circle>
+          <circle cx="15" cy="14" r="1"></circle>
+          <path d="M9 17h6"></path>
+        </svg>
+      </button>
+
+      <button class="tool-icon" id="runFileBtn" title="Run Active File" aria-label="Run Active File">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+          <path d="M8 5v14l11-7z"></path>
+        </svg>
+      </button>
+
+      <button class="tool-icon" id="saveFileBtn" title="Save File (Ctrl+S)" aria-label="Save File">
+        <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none"
+          stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
+          <polyline points="17 21 17 13 7 13 7 21"></polyline>
+          <polyline points="7 3 7 8 15 8"></polyline>
+        </svg>
+      </button>
+
+      <span class="app-header-future-space" aria-hidden="true"></span>
+    </div>
   </header>
 
   <div class="app-body">
@@ -220,7 +250,7 @@
         <svg class="logo-icon" id="logoBtn" viewBox="0 0 24 24">
           <path d="M12 2L2 19h20L12 2zm0 4l6.5 11h-13L12 6z" />
         </svg>
-        <span class="sidebar-title" id="notesToggleBtn">Tree</span>
+        <span class="sidebar-title" id="notesToggleBtn">Explorer</span>
         <div class="sidebar-actions">
           <button class="action-btn" id="actionNewFileBtn" data-action="new-file" title="New File"
             aria-label="New File">
@@ -239,27 +269,16 @@
           </button>
         </div>
       </div>
+      <div class="sidebar-section-label" aria-hidden="true">PROJECT</div>
       <div class="tree-view" id="treeView"></div>
     </aside>
 
     <main class="workspace">
       <div class="editor-header">
-        <span id="activeFileName">No file open</span>
-        <div class="header-tools">
-
-          <button class="tool-icon" id="aiModalBtn" title="AI Model &amp; API Hub">&#10022;</button>
-
-          <button class="tool-icon" id="runFileBtn" title="Run Active File">&#9654;</button>
-
-          <button class="tool-icon" id="saveFileBtn" title="Save File (Ctrl+S)">
-            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none"
-              stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
-              <polyline points="17 21 17 13 7 13 7 21"></polyline>
-              <polyline points="7 3 7 8 15 8"></polyline>
-            </svg>
-          </button>
+        <div class="editor-tab" id="activeFileTab">
+          <span id="activeFileName">No file open</span>
         </div>
+        <div class="header-tools" id="editorHeaderTools" aria-hidden="true"></div>
       </div>
 
       <!-- Monaco editor container -->

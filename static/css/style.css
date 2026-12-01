@@ -1,10 +1,16 @@
 :root {
-  --bg-dark: #121212;
-  --bg-sidebar: #121212;
-  --bg-header: #1a1a1a;
-  --bg-hover: #292929;
-  --bg-active: #242424;
-  --border-color: #303030;
+  /* Three-level surface system: L0 editor/canvas, L1 sidebar/tree, L2 header/menus/popovers. */
+  --surface-0: #181818;
+  --surface-1: #161616;
+  --surface-2: #1c1c1c;
+  --surface-border: #2a2a2a;
+
+  --bg-dark: var(--surface-0);
+  --bg-sidebar: var(--surface-1);
+  --bg-header: var(--surface-2);
+  --bg-hover: #242424;
+  --bg-active: #202020;
+  --border-color: var(--surface-border);
   --text-main: #d0d0d0;
   --text-muted: #929292;
   --accent: #e3a004;
@@ -12,8 +18,8 @@
   --danger: #c0392b;
   --success: #28a745;
   --warn: #b8860b;
-  --menu-bg: #1c1c1c;
-  --menu-border: #303030;
+  --menu-bg: var(--surface-2);
+  --menu-border: var(--surface-border);
   --editor-selection: #2a2d2e;
   --editor-selection-inactive: #232323;
 
@@ -40,31 +46,41 @@
 }
 
 body.theme-amoled {
-  --bg-dark: #000000;
-  --bg-sidebar: #000000;
-  --bg-header: #0a0a0a;
-  --bg-hover: #191919;
-  --bg-active: #020202;
-  --border-color: #000000;
+  --surface-0: #000000;
+  --surface-1: #050505;
+  --surface-2: #0c0c0c;
+  --surface-border: #1c1c1c;
+
+  --bg-dark: var(--surface-0);
+  --bg-sidebar: var(--surface-1);
+  --bg-header: var(--surface-2);
+  --bg-hover: #151515;
+  --bg-active: #101010;
+  --border-color: var(--surface-border);
   --text-main: #ededed;
   --text-muted: #a0a0a0;
-  --menu-bg: #0c0c0c;
-  --menu-border: #202020;
+  --menu-bg: var(--surface-2);
+  --menu-border: var(--surface-border);
   --editor-selection: #1a1a1a;
   --editor-selection-inactive: #101010;
 }
 
 body.theme-light {
-  --bg-dark: #ffffff;
-  --bg-sidebar: #8c8c8c;
-  --bg-header: #e8e8e8;
-  --bg-hover: #e8e8e8;
-  --bg-active: #d6d6d6;
-  --border-color: #cccccc;
+  --surface-0: #ffffff;
+  --surface-1: #f5f6f8;
+  --surface-2: #eceff3;
+  --surface-border: #d8dce3;
+
+  --bg-dark: var(--surface-0);
+  --bg-sidebar: var(--surface-1);
+  --bg-header: var(--surface-2);
+  --bg-hover: #e2e6ec;
+  --bg-active: #d9dde4;
+  --border-color: var(--surface-border);
   --text-main: #1e1e1e;
   --text-muted: #6a6a6a;
-  --menu-bg: #f9f9f9;
-  --menu-border: #707070;
+  --menu-bg: var(--surface-2);
+  --menu-border: var(--surface-border);
   --editor-selection: #c9d6e8;
   --editor-selection-inactive: #e0e0e0;
 
@@ -113,6 +129,19 @@ button {
   cursor: pointer;
 }
 
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.action-btn,
+.tool-icon,
+.menu-item,
+.dropdown-item {
+  transition: background-color 0.12s ease, color 0.12s ease, transform 0.12s ease;
+}
+
 /* ---- App layout ---- */
 body {
   display: flex;
@@ -131,15 +160,19 @@ body {
   z-index: 100;
 }
 
-.app-header:hover .app-title:hover {
-  color: var(--accent);
+.app-header-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border-color);
 }
 
-.app-title {
-  font-weight: 600;
-  font-size: 15px;
-  margin-right: 12px;
-  color: var(--text-main);
+.app-header-future-space {
+  display: block;
+  width: 72px;
+  flex: 0 0 auto;
 }
 
 .app-body {
@@ -194,6 +227,17 @@ body {
   white-space: nowrap;
 }
 
+.sidebar-section-label {
+  padding: 8px 12px 5px;
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  flex-shrink: 0;
+}
+
+.sidebar.collapsed .sidebar-section-label,
 .sidebar.collapsed .sidebar-title,
 .sidebar.collapsed .sidebar-actions {
   display: none;
@@ -302,6 +346,18 @@ body {
   flex-shrink: 0;
 }
 
+.editor-tab {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--border-color);
+  border-bottom-color: var(--bg-dark);
+  border-radius: 6px 6px 0 0;
+  background-color: var(--bg-dark);
+  color: var(--text-main);
+}
+
 #activeFileName {
   font-weight: 500;
   color: var(--text-main);
@@ -311,13 +367,13 @@ body {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-left: -6px;
+  min-width: 120px;
+  min-height: 32px;
 }
 
 .tool-icon {
   display: inline-flex;
   align-items: center;
-  color: var(--text-main);
   justify-content: center;
   min-width: 34px;
   height: 32px;
@@ -329,10 +385,16 @@ body {
   font-size: 16px;
 }
 
+.tool-icon svg {
+  display: block;
+  width: 18px;
+  height: 18px;
+}
+
 .tool-icon:hover {
   color: var(--accent);
   background-color: var(--bg-hover);
-  transform: scale(1.09)
+  transform: scale(1.06);
 }
 
 /* Editor container */
@@ -354,8 +416,8 @@ body {
   color: #d4d4d4;
   font: 14px/1.5 Consolas, 'Courier New', monospace;
   tab-size: 4;
-  white-space: pre;
-  overflow-wrap: normal;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .codejar-editor::selection,
@@ -473,7 +535,8 @@ body {
   min-width: 220px;
   background-color: var(--menu-bg);
   border: 1px solid var(--menu-border);
-  box-shadow: 2px 2px 8px rgba(0, 0, 0, 0.35);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
   padding: 4px 0;
   color: var(--text-main);
 }
@@ -511,9 +574,12 @@ body {
 
 /* ---- Settings subpanel ---- */
 .settings-subpanel {
-  padding: 8px 14px;
-  background-color: var(--bg-hover);
-  border-top: 1px solid var(--border-color);
+  padding: 10px 12px;
+  background-color: var(--menu-bg);
+  border: 1px solid var(--menu-border);
+  border-top: none;
+  border-radius: 0 0 8px 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -523,21 +589,37 @@ body {
   display: none !important;
 }
 
+.settings-group-label {
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
 .theme-tweaker-panel {
-  width: 300px;
-  max-height: 65vh;
+  width: 360px;
+  max-height: 60vh;
   overflow-y: auto;
   align-items: stretch;
 }
 
 .theme-tweaker-colors {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 12px;
 }
 
 .theme-tweaker-colors .setting-row {
   justify-content: space-between;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.theme-tweaker-colors .setting-row label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .theme-tweaker-colors input[type="color"] {
@@ -547,6 +629,18 @@ body {
   border: 1px solid var(--border-color);
   background: var(--bg-dark);
   cursor: pointer;
+  flex: 0 0 auto;
+}
+
+.theme-tweaker-panel > .subpanel-btn {
+  position: sticky;
+  bottom: 0;
+  align-self: stretch;
+  margin-top: 4px;
+}
+
+#font-settings-panel {
+  width: 280px;
 }
 
 .setting-row {
@@ -868,6 +962,36 @@ body {
   transition: opacity 0.3s;
   max-width: 70vw;
   pointer-events: none;
+}
+
+/* ---- Scrollbars ---- */
+.tree-view,
+.settings-subpanel,
+.ai-popup-body {
+  scrollbar-color: var(--border-color) transparent;
+  scrollbar-width: thin;
+}
+
+.tree-view::-webkit-scrollbar,
+.settings-subpanel::-webkit-scrollbar,
+.ai-popup-body::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+.tree-view::-webkit-scrollbar-track,
+.settings-subpanel::-webkit-scrollbar-track,
+.ai-popup-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.tree-view::-webkit-scrollbar-thumb,
+.settings-subpanel::-webkit-scrollbar-thumb,
+.ai-popup-body::-webkit-scrollbar-thumb {
+  background-color: var(--border-color);
+  border: 2px solid transparent;
+  border-radius: 6px;
+  background-clip: padding-box;
 }
 
 /* ---- Utility ---- */

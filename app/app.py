@@ -9,6 +9,7 @@ import glob
 import os
 import subprocess
 import shutil
+import shlex
 import sys
 import tempfile
 import html
@@ -359,6 +360,137 @@ OTHER_INTERPRETERS = {
 }
 
 
+C_COMPILER_COMMANDS = ('gcc', 'cc', 'clang', 'cl', 'tcc')
+C_COMPILER_PATHS = (
+    'Program Files/mingw64/bin/gcc.exe',
+    'Program Files (x86)/mingw64/bin/gcc.exe',
+    'Program Files/GCC/bin/gcc.exe',
+    'MinGW/bin/gcc.exe',
+    'msys64/mingw64/bin/gcc.exe',
+    'msys64/mingw32/bin/gcc.exe',
+    'Users/*/scoop/apps/mingw/current/bin/gcc.exe',
+    'Users/*/scoop/apps/gcc/current/bin/gcc.exe',
+    'Program Files/LLVM/bin/clang.exe',
+    'Program Files (x86)/LLVM/bin/clang.exe',
+    'usr/bin/gcc',
+    'usr/local/bin/gcc',
+    'opt/homebrew/bin/gcc',
+    'usr/bin/clang',
+    'usr/local/bin/clang',
+    'opt/homebrew/bin/clang',
+    'usr/bin/cc',
+    'usr/local/bin/cc',
+    'usr/bin/tcc',
+    'usr/local/bin/tcc',
+)
+TINYCC_EXECUTABLE = os.path.join(WORKSPACE_ROOT, 'static', 'vendor', 'TinyCC', 'tcc.exe')
+TINYCC_WARNING = (
+    'No C compiler found on drive. Using bundled TinyCC compiler (tcc.exe); '
+    'install GCC or Clang for full C support.'
+)
+
+
+def executable_from_env(name):
+    """Resolve an executable named by an environment variable such as CC."""
+    raw = os.environ.get(name, '').strip()
+    if not raw:
+        return None
+    if os.path.isfile(raw):
+        return os.path.normpath(raw)
+    try:
+        parts = shlex.split(raw, posix=False)
+    except ValueError:
+        parts = raw.split()
+    if not parts:
+        return None
+    candidate = parts[0].strip('"\'')
+    if os.path.isfile(candidate):
+        return os.path.normpath(candidate)
+    found = shutil.which(candidate)
+    if found and os.path.isfile(found):
+        return found
+    return None
+
+
+def find_c_compiler():
+    """Find a C compiler in CC/C_COMPILER, PATH, or common install locations."""
+    for name in ('CC', 'C_COMPILER'):
+        compiler = executable_from_env(name)
+        if compiler:
+            return compiler
+    return find_interpreter(C_COMPILER_COMMANDS, C_COMPILER_PATHS)
+
+
+def find_tcc_runner():
+    """Find a TCC executable suitable for the interactive `tcc -run` command."""
+    for name in ('CC', 'C_COMPILER'):
+        candidate = executable_from_env(name)
+        if candidate and 'tcc' in os.path.basename(candidate).lower():
+            return candidate
+    if os.path.isfile(TINYCC_EXECUTABLE):
+        return TINYCC_EXECUTABLE
+    return find_interpreter(('tcc',), ('usr/bin/tcc', 'usr/local/tcc', 'opt/homebrew/bin/tcc'))
+
+
+def c_compile_command(compiler, source, output):
+    """Use MSVC-style arguments for cl/clang-cl; GCC-style otherwise."""
+    base = os.path.basename(compiler).lower().split('.')[0]
+    if base in ('cl', 'clang-cl'):
+        return [compiler, '/nologo', source, f'/Fe:{output}']
+    return [compiler, source, '-o', output]
+
+
+def run_error(message, warning=None):
+    response = {'status': 'error', 'message': message}
+    if warning:
+        response['warning'] = warning
+    return jsonify(response), 500
+
+
+def run_c_file(source):
+    """Compile and run a C source file, falling back to the bundled TinyCC."""
+    compiler = find_c_compiler()
+    warning = None
+    if not compiler:
+        compiler = TINYCC_EXECUTABLE if os.path.isfile(TINYCC_EXECUTABLE) else None
+        if not compiler:
+            return missing_interpreter('c')
+        warning = TINYCC_WARNING
+
+    with tempfile.TemporaryDirectory(prefix='boron-c-') as tmp_dir:
+        output = os.path.join(tmp_dir, 'program.exe' if os.name == 'nt' else 'program')
+        try:
+            compiled = subprocess.run(
+                c_compile_command(compiler, source, output),
+                capture_output=True, text=True, timeout=15, shell=False, cwd=tmp_dir
+            )
+        except Exception as e:
+            return run_error(str(e), warning)
+        if compiled.returncode != 0 or not os.path.isfile(output):
+            detail = (compiled.stderr or compiled.stdout or 'C compilation failed.').strip()
+            return run_error(detail, warning)
+
+        try:
+            result = subprocess.run(
+                [output], capture_output=True, text=True, timeout=15, shell=False, cwd=tmp_dir
+            )
+        except Exception as e:
+            return run_error(str(e), warning)
+
+        stderr_parts = [
+            part.strip() for part in (compiled.stderr, result.stderr)
+            if part and part.strip()
+        ]
+        response = {
+            'status': 'success',
+            'stdout': result.stdout,
+            'stderr': ('\n'.join(stderr_parts) + '\n') if stderr_parts else ''
+        }
+        if warning:
+            response['warning'] = warning
+        return jsonify(response)
+
+
 def find_python_interpreter():
     """Find the user's default Python interpreter."""
     return find_interpreter(('python', 'python3', 'py'), PYTHON_PATHS)
@@ -408,6 +540,8 @@ def run_file():
             warning = 'No Python interpreter found on drive. Using the current interpreter.'
         else:
             return missing_interpreter('python')
+    elif ext == 'c':
+        return run_c_in_terminal()
     else:
         spec = OTHER_INTERPRETERS.get(ext)
         if not spec:
@@ -448,12 +582,27 @@ def resolve_terminal_cwd(active_path="", folder_path=""):
     return os.path.normpath(tempfile.gettempdir())
 
 
-def native_terminal_command(cwd):
-    """Return the OS-native terminal command that starts in cwd."""
+def native_terminal_command(cwd, run_command=None):
+    """Return the OS-native terminal command that starts in cwd.
+
+    When run_command is supplied, the terminal executes it and stays open.
+    Without it, Ctrl + ` keeps the original fixed plain-terminal argv.
+    """
     if sys.platform == 'win32':
+        if run_command:
+            return [
+                'wt.exe', '--startingDirectory', cwd,
+                'cmd', '/k', subprocess.list2cmdline(run_command)
+            ]
         return ['wt.exe', '--startingDirectory', cwd]
     if sys.platform == 'darwin':
+        if run_command:
+            script = f'cd {shlex.quote(cwd)} && {shlex.join(run_command)}; exec sh'
+            return ['osascript', '-e', 'tell application "Terminal" to do script ' + json.dumps(script)]
         return ['open', '-a', 'Terminal', cwd]
+    if run_command:
+        script = f'cd {shlex.quote(cwd)} && {shlex.join(run_command)}; exec sh'
+        return ['x-terminal-emulator', '-e', 'sh', '-c', script]
     return ['x-terminal-emulator']
 
 
@@ -481,6 +630,46 @@ def launch_native_terminal():
         'terminal': command[0],
         'path': cwd,
         'usedTemp': used_temp
+    })
+
+
+@app.route('/run-c-in-terminal', methods=['POST'])
+def run_c_in_terminal():
+    """Hand a .c file to the native terminal; TCC output stays interactive."""
+    data = request.get_json(silent=True) or {}
+    file_path = data.get('path') or data.get('activePath') or ''
+    resolved = resolve_runnable_path(file_path)
+    if not resolved:
+        return jsonify({'status': 'error', 'message': 'Invalid file path.'}), 400
+    if not resolved.lower().endswith('.c'):
+        return jsonify({
+            'status': 'error',
+            'message': 'Only .c files can be run with TinyCC.'
+        }), 400
+
+    runner = find_tcc_runner()
+    if not runner:
+        return missing_interpreter('c')
+
+    cwd = resolve_terminal_cwd(data.get('activePath', '') or resolved, data.get('folderPath', ''))
+    command = [runner, '-run', resolved]
+    terminal_command = native_terminal_command(cwd, command)
+    try:
+        subprocess.Popen(terminal_command, cwd=cwd, shell=False)
+    except FileNotFoundError:
+        return jsonify({
+            'status': 'error',
+            'message': f'{terminal_command[0]} was not found on this system.'
+        }), 500
+    except OSError as e:
+        return jsonify({'status': 'error', 'message': str(e)}), 500
+
+    return jsonify({
+        'status': 'success',
+        'message': f'Running {os.path.basename(resolved)} in terminal with TinyCC.',
+        'terminal': terminal_command[0],
+        'command': command,
+        'path': cwd
     })
 
 

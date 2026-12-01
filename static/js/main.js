@@ -289,6 +289,8 @@ document.addEventListener('DOMContentLoaded', () => {
             scrollBeyondLastLine: true,
             renderWhitespace: 'selection',
             lineNumbers: 'on',
+            wordWrap: 'on',
+            wrappingIndent: 'same',
             tabSize: 4,
             insertSpaces: true,
             fontFamily: "'Consolas', 'Courier New', monospace"
@@ -631,8 +633,30 @@ document.addEventListener('DOMContentLoaded', () => {
     popup.document.close();
   }
 
+  function runCFileInTerminal() {
+    fetch('/run-c-in-terminal', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        path: activeFile.path,
+        activePath: activeFile.path || '',
+        folderPath: currentRootPath || ''
+      })
+    })
+      .then(handleJsonResponse)
+      .then(data => {
+        if (data.status !== 'success') showStatus(data.message || 'Could not start terminal.', 'error');
+        else showStatus(data.message, 'success');
+      })
+      .catch(err => showStatus('Run failed: ' + err, 'error'));
+  }
+
   function runCurrentFile() {
     if (!activeFile.path) { showStatus('No saved disk file active to run.', 'warn'); return; }
+    if ((activeFile.path || '').toLowerCase().endsWith('.c')) {
+      runCFileInTerminal();
+      return;
+    }
     fetch('/run-file', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -644,9 +668,9 @@ document.addEventListener('DOMContentLoaded', () => {
           showStatus(data.message, 'warn');
           return;
         }
-        const warning = data.warning ? data.warning + '\n\n' : '';
-        if (data.status === 'error') showStatus(warning + 'Execution error: ' + data.message, 'error');
-        else alert(warning + (data.stdout || data.stderr || 'Execution completed with no output.'));
+        if (data.warning) showStatus(data.warning, 'warn');
+        if (data.status === 'error') showStatus('Execution error: ' + data.message, 'error');
+        else alert(data.stdout || data.stderr || 'Execution completed with no output.');
       })
       .catch(err => showStatus('Run failed: ' + err, 'error'));
   }

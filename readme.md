@@ -1,17 +1,17 @@
 # BORON CODE 
 
-Light-weight, low-storage Code Editor with Monaco Editor, a native OS terminal launcher (Windows Terminal, Terminal.app, or x-terminal-emulator) rooted at the project folder, industry standard 20+ shortcuts and File Tree, custom UI, and custom syntax highlighting for each coding language. With the total file size of <20 MBs and 33 MBs of total self-cleaning runtime environment, and no electron overhead, Boron Code is made for devices with low storage.
+Light-weight, low-storage Code Editor with Monaco Editor with offline fallback using Codejar combined Prism.js, a native OS terminal launcher (Windows Terminal, Terminal.app, or x-terminal-emulator) rooted at the project folder, inbuilt C compiler, a python interpreter and File Tree, custom UI, and custom syntax highlighting for each coding language. With the total file size of <20 MBs and 33 MBs of total self-cleaning runtime environment, and no electron overhead, Boron Code is made for devices with low storage.
 
 ![Python](https://img.shields.io/badge/python-3670A0?style=for-the-badge&logo=python&logoColor=ffdd54) ![Bash](https://img.shields.io/badge/Bash-1f425f?style=for-the-badge&logo=gnu-bash&logoColor=white) ![HTML5](https://img.shields.io/badge/html5-%23E34F26.svg?style=for-the-badge&logo=html5&logoColor=white) ![Git](https://img.shields.io/badge/git-%23F05033.svg?style=for-the-badge&logo=git&logoColor=white) ![GitHub](https://img.shields.io/badge/github-%23121011.svg?style=for-the-badge&logo=github&logoColor=white) ![Flask](https://img.shields.io/badge/flask-%23000.svg?style=for-the-badge&logo=flask&logoColor=white)
  
 ## WHAT'S NEW !!
 ![License](https://img.shields.io/badge/license-MIT-blue) ![Version](https://img.shields.io/badge/version-1.0.1-brightgreen) ![ParentProduct](https://img.shields.io/badge/aBoronSuiteProduct-yellow)
 
-✅ Implemented a native Chat Window to use AI locally or via an API Provider
+✅ Monaco Editor, Codejar + Prism.js fallback - dynamically cycles through three CDNs (jsdelivr, unpkg, cdnjs) if Monaco Editor fails to load and then resorts to prism.js for offline support of 280+ languages.
 
-✅ Implemented Monaco Editor as the IDE's formatter and code canvas, getting rid of the manual breakage-prone overhead 
+✅ Packaged TinyCC C compiler and a Python interpreter within the application to make it beginner friendly without bloating it too much. 
 
-✅ Multi-CDN Fallback Loader - dynamically cycles through three CDNs (jsdelivr, unpkg, cdnjs) if Monaco Editor fails to load.
+✅Native terminal calling to user's default terminal app, AI-modal for AI chat via an API or a Local server.
 
 ## Preview - Dashboard 
 ![landing](assets/dark-mode-default.png)
@@ -76,7 +76,6 @@ This is not in any way a tutorial, or a copy of any other 'editor', 'brand' or '
 - Pyinstaller (For Windows Application)
 
 - Bash (only needed to run `.sh` files through Run File; the native terminal does not depend on it)
-
 
 
 ## INSTALL DEPENDENCIES
