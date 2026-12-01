@@ -1358,13 +1358,6 @@ document.addEventListener('DOMContentLoaded', () => {
   let activeModelPath = '';
 
 
-  if (runFileBtn) {
-    runFileBtn.addEventListener('click', (e) => {
-      e.preventDefault();
-      runCurrentFile();
-    });
-  }
-
   if (aiModalBtn) {
     aiModalBtn.addEventListener('click', (e) => {
       if (e.shiftKey) { if (apiformOverlay) apiformOverlay.classList.remove('hidden'); return; }

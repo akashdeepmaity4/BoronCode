@@ -541,7 +541,9 @@ def run_file():
         else:
             return missing_interpreter('python')
     elif ext == 'c':
-        return run_c_in_terminal()
+        # Keep C execution on the same TinyCC terminal path regardless of
+        # whether the request came from the Run button or the dedicated route.
+        return run_c_file_in_terminal(data)
     else:
         spec = OTHER_INTERPRETERS.get(ext)
         if not spec:
@@ -636,7 +638,11 @@ def launch_native_terminal():
 @app.route('/run-c-in-terminal', methods=['POST'])
 def run_c_in_terminal():
     """Hand a .c file to the native terminal; TCC output stays interactive."""
-    data = request.get_json(silent=True) or {}
+    return run_c_file_in_terminal(request.get_json(silent=True) or {})
+
+
+def run_c_file_in_terminal(data):
+    """Start a saved C file with TinyCC in the native terminal."""
     file_path = data.get('path') or data.get('activePath') or ''
     resolved = resolve_runnable_path(file_path)
     if not resolved:

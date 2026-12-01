@@ -25,7 +25,7 @@ Gateway endpoints often appear in shapes like `localhost:1234/v1/`, `https://pro
 The app probes common local AI gateway ports such as 11434, 1234, 8080, 8081, 8000, and 3000, and tries common OpenAI-compatible paths such as `/api/generate`, `/v1/chat/completions`, and `/chat/completions`.
 
 ## 9. What security assumptions are enforced for execution?
-`/run-file` supports `.py`, `.js`, and `.sh`. It resolves the interpreter in PATH first and then in common install locations, invokes subprocesses with `shell=False` and argument lists instead of a shell command string, and validates the script path before execution. Python falls back to the bundled PyInstaller runtime when no user interpreter is found; JavaScript and shell give up with the bottom message box reading `no javascript interpreter found on drive` or `no bash interpreter found on drive`.
+`/run-file` supports `.py`, `.js`, `.sh`, and `.c`. C files are handed to TinyCC in a native terminal so compiler output stays interactive; the other supported scripts use their discovered interpreter with `shell=False` and argument lists. All paths are validated before execution. Python falls back to the bundled PyInstaller runtime when no user interpreter is found; JavaScript, shell, and C report when their required runtime is unavailable.
 
 ## 10. How should contributors validate changes?
 This checkout has no automated test suite. Verify behavior with the Flask test client or a temporary Python script: mock `subprocess.Popen` to check the native terminal argv/cwd, and mock network calls for provider/gateway changes. The manual smoke checklist in `workflowandcontext.md` section 9 covers the main flows.

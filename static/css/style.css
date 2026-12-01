@@ -169,12 +169,6 @@ body {
   border-left: 1px solid var(--border-color);
 }
 
-.app-header-future-space {
-  display: block;
-  width: 72px;
-  flex: 0 0 auto;
-}
-
 .app-body {
   display: flex;
   flex: 1;
@@ -375,9 +369,9 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 34px;
-  height: 32px;
-  padding: 0 8px;
+  min-width: 42px;
+  height: 38px;
+  padding: 0 10px;
   background: none;
   border: none;
   color: var(--text-muted);
@@ -387,14 +381,13 @@ body {
 
 .tool-icon svg {
   display: block;
-  width: 18px;
-  height: 18px;
+  width: 22px;
+  height: 22px;
 }
 
 .tool-icon:hover {
   color: var(--accent);
   background-color: var(--bg-hover);
-  transform: scale(1.06);
 }
 
 /* Editor container */

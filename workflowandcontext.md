@@ -127,7 +127,7 @@ The File menu also exposes Close Window (`Alt + F4`) and Exit (`Ctrl + Q`) items
 
 ## 5. Code execution and terminal flow
 
-- `POST /run-file` allows only `.py`, `.js`, and `.sh`, resolves the path with `resolve_runnable_path()` (workspace-relative or an absolute path the user explicitly opened), runs with `subprocess.run(..., shell=False)`, captures stdout/stderr, and times out after 15 seconds.
+- `POST /run-file` resolves the path with `resolve_runnable_path()` (workspace-relative or an absolute path the user explicitly opened). Python, JavaScript, and shell scripts run with `subprocess.run(..., shell=False)`, captured output, and a 15-second timeout. C files use the shared TinyCC native-terminal handler used by `POST /run-c-in-terminal`.
 - `find_interpreter()` searches `PATH` first, then common install locations: Python (`python`/`python3`/`py` plus standard, Anaconda/Miniconda/Miniforge/Mambaforge, and Homebrew paths), JavaScript (`node`/`nodejs` plus Node/nvm paths), and shell (`bash` plus Git Bash paths). Windows Store `WindowsApps` stubs are skipped.
 - Python runs with the discovered user interpreter. If none is found, a frozen PyInstaller build re-launches the bundled runtime via `launcher.py --boron-run-python <script>`; a source build falls back to `sys.executable`. Both fallbacks return a user-visible warning.
 - Non-Python runtimes have no bundled fallback. If none is found, the route returns `status: interpreter-missing` with `no <language> interpreter found on drive`, which the frontend shows through the existing `showStatus(..., 'warn')` message box.
