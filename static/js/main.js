@@ -22,6 +22,19 @@ document.addEventListener('DOMContentLoaded', () => {
   let currentRootPath = null;
   let ctrlKPending = false;
 
+  // Retained file-tree state for surgical watcher updates. The tree is
+  // built eagerly (all folders loaded), so a node is "loaded" when it is
+  // present in this index; collapsed only means its group is display:none.
+  let currentTreeData = null;
+  let currentTreeRootName = '';
+  let treeRootContainerEl = null;
+  let treePathIndex = new Map(); // pathCompareKey(relPath) -> tree entry
+  let activeFileDeleted = false;
+  let serverWatchRoot = null;
+  let workspaceEventSource = null;
+  let pendingFsEvents = [];
+  let fsFlushTimer = null;
+
   const el = (id) => document.getElementById(id);
   const monacoContainer = el('monacoContainer');
   const activeFileNameEl = el('activeFileName');
@@ -101,6 +114,8 @@ document.addEventListener('DOMContentLoaded', () => {
       if (activeFileNameEl) activeFileNameEl.textContent = label;
     }
     activeFile.dirty = false;
+    activeFileDeleted = false;
+    if (activeFileNameEl) activeFileNameEl.removeAttribute('title');
   }
 
   function triggerAutoSave() {
@@ -460,6 +475,7 @@ document.addEventListener('DOMContentLoaded', () => {
     setActiveDocument(null, null, 'No file open');
     setEditorContent('', 'No file open');
     currentRootPath = null;
+    stopWatchingWorkspace();
     showStatus('Fresh window initialized');
   }
 
@@ -501,6 +517,8 @@ document.addEventListener('DOMContentLoaded', () => {
         currentRootDir = result.name;
         currentRootPath = result.path || '';
         renderTree(result.name, buildDesktopTree(result.tree));
+        if (currentRootPath) watchWorkspaceAt(currentRootPath);
+        else stopWatchingWorkspace();
       } catch (err) { showStatus('Could not open folder: ' + err, 'error'); }
       return;
     }
@@ -510,6 +528,13 @@ document.addEventListener('DOMContentLoaded', () => {
         currentRootDir = directoryHandle.name;
         currentRootPath = '';
         renderTree(directoryHandle.name, await buildHandleTree(directoryHandle));
+        // The browser File System Access API does not expose the folder's
+        // absolute path, so the server cannot watch it directly. If this
+        // folder is the server workspace itself (same root name), the
+        // default server watcher stays on and its workspace-relative
+        // paths align with this tree; otherwise stop the watcher rather
+        // than applying another workspace's events to this tree.
+        if (!isServerWatchRootName(directoryHandle.name)) stopWatchingWorkspace();
       } catch (err) {
         if (err && err.name === 'AbortError') return;
         console.error('Native folder open failed:', err);
@@ -716,6 +741,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const result = await window.pywebview.api.write_file(activeFile.path, content);
         if (result.status !== 'success') throw new Error(result.message || 'Save failed.');
         activeFile.dirty = false;
+        clearActiveFileDeleted();
         if (!isAutoSave) flashSaveBtn();
         return;
       } catch (err) {
@@ -731,6 +757,7 @@ document.addEventListener('DOMContentLoaded', () => {
         await writable.write(content);
         await writable.close();
         activeFile.dirty = false;
+        clearActiveFileDeleted();
         if (!isAutoSave) flashSaveBtn();
         return;
       } catch (err) {
@@ -753,6 +780,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (data.status === 'success') {
           if (data.path) activeFile.path = data.path;
           activeFile.dirty = false;
+          clearActiveFileDeleted();
           if (!isAutoSave) flashSaveBtn();
         } else {
           if (isAutoSave) console.error('Autosave failed:', data.message);
@@ -1182,6 +1210,9 @@ document.addEventListener('DOMContentLoaded', () => {
         });
       });
       renderTree(rootName, tree);
+      // <input webkitdirectory> exposes no absolute path to watch; keep
+      // the server watcher only when this is the server workspace itself.
+      if (!isServerWatchRootName(rootName)) stopWatchingWorkspace();
       folderPicker.value = '';
     });
   }
@@ -1214,6 +1245,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function renderTree(rootName, treeData) {
     if (!treeView) return;
+    currentTreeData = treeData;
+    currentTreeRootName = rootName;
+    treePathIndex = new Map();
     treeView.replaceChildren();
     const root = document.createElement('button');
     root.className = 'tree-folder';
@@ -1221,7 +1255,8 @@ document.addEventListener('DOMContentLoaded', () => {
     appendTreeIcon(root, 'folder.svg', 'Folder');
     root.append(document.createTextNode(rootName));
     treeView.appendChild(root);
-    treeView.appendChild(buildTreeNodes(treeData));
+    treeRootContainerEl = buildTreeNodes(treeData);
+    treeView.appendChild(treeRootContainerEl);
   }
 
   function appendTreeIcon(button, iconName, label) {
@@ -1251,55 +1286,92 @@ document.addEventListener('DOMContentLoaded', () => {
     return icons[extension] || 'file-generic.svg';
   }
 
-  function buildTreeNodes(nodeObj, depth = 0) {
+  function openTreeFileNode(node, key) {
+    if (node.fileHandle) {
+      node.fileHandle.getFile().then(file => file.text()).then(content => {
+        setActiveDocument(null, node.fileHandle, key, node.parentHandle);
+        setEditorContent(content, key);
+        showStatus('Opened: ' + key);
+      }).catch(err => showStatus('Could not read file: ' + err, 'error'));
+      return;
+    }
+    if (node.desktopPath && window.pywebview && window.pywebview.api && window.pywebview.api.read_file) {
+      window.pywebview.api.read_file(node.desktopPath).then(result => {
+        if (result.status !== 'success') throw new Error(result.message || 'Could not read file.');
+        setActiveDocument(node.desktopPath, null, key);
+        setEditorContent(result.content, key);
+        showStatus('Opened: ' + node.desktopPath);
+      }).catch(err => showStatus('Could not read file: ' + err, 'error'));
+      return;
+    }
+    if (node.desktopPath) {
+      // Externally created node in browser mode (no pywebview bridge):
+      // the Flask server can read it when it is inside its workspace.
+      fetch('/read-file', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: node.desktopPath }),
+      })
+        .then(handleJsonResponse)
+        .then(data => {
+          if (data.status !== 'success') throw new Error(data.message || 'Could not read file.');
+          setActiveDocument(data.path || node.desktopPath, null, key);
+          setEditorContent(data.content, key);
+          showStatus('Opened: ' + (data.path || node.desktopPath));
+        })
+        .catch(err => showStatus('Could not read file: ' + err, 'error'));
+      return;
+    }
+    if (!node.fileObj) {
+      // Node inserted from an external filesystem event in a mode with no
+      // readable handle for it (e.g. created outside a handle-backed tree).
+      showStatus(key + ' was created outside the editor and cannot be opened until the folder is reopened.', 'warn');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const pathVal = node.fileObj ? (node.fileObj.path || node.fileObj.webkitRelativePath) : null;
+      setActiveDocument(pathVal ? normalizePath(pathVal) : null, null, key);
+      setEditorContent(ev.target.result, key);
+      showStatus('Opened: ' + (activeFile.path || key));
+    };
+    reader.readAsText(node.fileObj);
+  }
+
+  function buildTreeNodes(nodeObj, depth = 0, parentRel = '') {
     const container = document.createElement('div');
     container.className = 'tree-node-group';
     if (depth > 0) container.dataset.depth = String(depth);
     Object.keys(nodeObj).forEach(key => {
       const node = nodeObj[key];
+      const relPath = parentRel ? parentRel + '/' + key : key;
       if (node.__type__ === 'file') {
         const btn = document.createElement('button');
         btn.className = 'tree-file';
+        btn.dataset.treePath = relPath;
         appendTreeIcon(btn, fileIconForName(key), key + ' file');
         btn.append(document.createTextNode(key));
         btn.addEventListener('click', (e) => {
           e.stopPropagation();
-          if (node.fileHandle) {
-            node.fileHandle.getFile().then(file => file.text()).then(content => {
-              setActiveDocument(null, node.fileHandle, key, node.parentHandle);
-              setEditorContent(content, key);
-              showStatus('Opened: ' + key);
-            }).catch(err => showStatus('Could not read file: ' + err, 'error'));
-            return;
-          }
-          if (node.desktopPath && window.pywebview && window.pywebview.api && window.pywebview.api.read_file) {
-            window.pywebview.api.read_file(node.desktopPath).then(result => {
-              if (result.status !== 'success') throw new Error(result.message || 'Could not read file.');
-              setActiveDocument(node.desktopPath, null, key);
-              setEditorContent(result.content, key);
-              showStatus('Opened: ' + node.desktopPath);
-            }).catch(err => showStatus('Could not read file: ' + err, 'error'));
-            return;
-          }
-          const reader = new FileReader();
-          reader.onload = (ev) => {
-            const pathVal = node.fileObj ? (node.fileObj.path || node.fileObj.webkitRelativePath) : null;
-            setActiveDocument(pathVal ? normalizePath(pathVal) : null, null, key);
-            setEditorContent(ev.target.result, key);
-            showStatus('Opened: ' + (activeFile.path || key));
-          };
-          reader.readAsText(node.fileObj);
+          const currentName = btn.dataset.treePath
+            ? btn.dataset.treePath.split('/').pop()
+            : key;
+          openTreeFileNode(node, currentName);
+        });
+        treePathIndex.set(pathCompareKey(relPath), {
+          name: key, node, relPath, parentRel, isDir: false, buttonEl: btn, kidsEl: null,
         });
         container.appendChild(btn);
       } else if (node.__type__ === 'dir') {
         const fb = document.createElement('button');
         fb.className = 'tree-folder';
+        fb.dataset.treePath = relPath;
         const caret = document.createElement('span');
         caret.textContent = '^ ';
         fb.appendChild(caret);
         appendTreeIcon(fb, 'folder.svg', 'Folder');
         fb.append(document.createTextNode(key));
-        const kids = buildTreeNodes(node.children, depth + 1);
+        const kids = buildTreeNodes(node.children, depth + 1, relPath);
         kids.style.display = 'block';
         fb.addEventListener('click', (e) => {
           e.stopPropagation();
@@ -1308,6 +1380,9 @@ document.addEventListener('DOMContentLoaded', () => {
           caret.textContent = (hidden ? '^ ' : 'v ');
           fb.setAttribute('aria-expanded', String(hidden));
         });
+        treePathIndex.set(pathCompareKey(relPath), {
+          name: key, node, relPath, parentRel, isDir: true, buttonEl: fb, kidsEl: kids,
+        });
         container.appendChild(fb);
         container.appendChild(kids);
       }
@@ -1315,7 +1390,516 @@ document.addEventListener('DOMContentLoaded', () => {
     return container;
   }
 
+  // ---- Real-time filesystem watching (native watcher -> SSE stream) ----
+  // The server debounces OS events into batches; the client batches again
+  // for a short fixed window, then surgically inserts/removes/moves only
+  // the affected tree node. The whole tree is never re-rendered here, so
+  // expanded/collapsed folder state is preserved.
+  const IGNORED_TREE_NAMES = new Set([
+    '.git', 'node_modules', 'dist', 'build', '__pycache__', '.venv', 'venv',
+    '.mypy_cache', '.pytest_cache', '.tox', '.eggs', 'target', '.next', '.cache',
+  ]);
 
+  function isServerWatchRootName(rootName) {
+    if (!serverWatchRoot || !rootName) return false;
+    const base = normalizePath(serverWatchRoot).split('/').filter(Boolean).pop() || '';
+    return base.toLowerCase() === String(rootName).toLowerCase();
+  }
+
+  function pathCompareKey(p) {
+    const n = normalizePath(p || '').replace(/\/+$/, '');
+    // Windows absolute paths are case-insensitive; relative tree paths and
+    // POSIX paths keep their case.
+    return /^[A-Za-z]:\//.test(n) ? n.toLowerCase() : n;
+  }
+
+  function cleanRelPath(p) {
+    return normalizePath(p || '').replace(/^\.\//, '').replace(/^\/+/, '');
+  }
+
+  function isIgnoredTreePath(rel) {
+    return cleanRelPath(rel).split('/').some(part => IGNORED_TREE_NAMES.has(part.toLowerCase()));
+  }
+
+  function getParentTreeEntry(parentRel) {
+    if (!parentRel) {
+      if (!treeRootContainerEl) return null;
+      return { relPath: '', parentRel: null, isDir: true, kidsEl: treeRootContainerEl, node: { children: currentTreeData } };
+    }
+    return treePathIndex.get(pathCompareKey(parentRel)) || null;
+  }
+
+  function siblingTreeEntries(parentRel) {
+    const parentEntry = getParentTreeEntry(parentRel);
+    if (!parentEntry || !parentEntry.kidsEl) return [];
+    const list = [];
+    treePathIndex.forEach(entry => { if (entry.parentRel === parentRel) list.push(entry); });
+    const order = new Map();
+    Array.from(parentEntry.kidsEl.children).forEach((el, i) => order.set(el, i));
+    list.sort((a, b) => {
+      const ao = order.has(a.buttonEl) ? order.get(a.buttonEl) : Number.MAX_SAFE_INTEGER;
+      const bo = order.has(b.buttonEl) ? order.get(b.buttonEl) : Number.MAX_SAFE_INTEGER;
+      return ao - bo;
+    });
+    return list;
+  }
+
+  function compareSiblingSpecs(a, b) {
+    if (Boolean(a.isDir) !== Boolean(b.isDir)) return a.isDir ? -1 : 1;
+    const an = String(a.name).toLowerCase();
+    const bn = String(b.name).toLowerCase();
+    return an < bn ? -1 : an > bn ? 1 : 0;
+  }
+
+  function insertionReferenceEl(parentRel, spec, excludeEntry) {
+    const siblings = siblingTreeEntries(parentRel).filter(entry => entry !== excludeEntry);
+    let firstFolderEl = null;
+    for (const sibling of siblings) {
+      if (compareSiblingSpecs(spec, sibling) < 0) return sibling.buttonEl;
+      if (!spec.isDir && sibling.isDir) {
+        // A file spec sorts after folders under the folders-first
+        // comparator, but the initially rendered tree is not strictly
+        // folders-first; remember the first folder so a file that
+        // follows every other file still lands before the folder group
+        // instead of being appended after it.
+        if (!firstFolderEl) firstFolderEl = sibling.buttonEl;
+      } else if (!sibling.isDir) {
+        firstFolderEl = null;
+      }
+    }
+    return firstFolderEl;
+  }
+
+  function syncChildrenObjectOrder(parentRel) {
+    const parentEntry = getParentTreeEntry(parentRel);
+    const childrenObj = parentRel ? (parentEntry && parentEntry.node ? parentEntry.node.children : null) : currentTreeData;
+    if (!childrenObj || !parentEntry || !parentEntry.kidsEl) return;
+    const values = new Map(Object.entries(childrenObj));
+    const ordered = siblingTreeEntries(parentRel)
+      .filter(entry => values.has(entry.name))
+      .map(entry => entry.name);
+    const extras = Object.keys(childrenObj).filter(name => !ordered.includes(name));
+    Object.keys(childrenObj).forEach(name => { delete childrenObj[name]; });
+    ordered.forEach(name => { childrenObj[name] = values.get(name); });
+    extras.forEach(name => { childrenObj[name] = values.get(name); });
+  }
+
+  function findEntryByRelOrAbsolute(rel, absolutePath) {
+    if (rel) {
+      const byRel = treePathIndex.get(pathCompareKey(cleanRelPath(rel)));
+      if (byRel) return byRel;
+    }
+    if (absolutePath) {
+      const key = pathCompareKey(absolutePath);
+      let found = null;
+      treePathIndex.forEach(entry => {
+        if (!found && entry.node && entry.node.desktopPath
+          && pathCompareKey(entry.node.desktopPath) === key) found = entry;
+      });
+      return found;
+    }
+    return null;
+  }
+
+  function relativePathForActiveFile() {
+    if (!activeFile.path) return null;
+    const p = cleanRelPath(activeFile.path);
+    // Desktop mode stores the absolute root in currentRootPath; picker
+    // modes store only the folder name in currentRootDir, which is also
+    // the first segment of picker-mode activeFile paths
+    // (e.g. 'myfolder/src/app.py' for tree-relative 'src/app.py').
+    const root = cleanRelPath(currentRootPath || currentRootDir || '');
+    if (root) {
+      const pKey = pathCompareKey(p);
+      const rKey = pathCompareKey(root);
+      if (pKey === rKey) return '';
+      if (pKey.startsWith(rKey + '/')) return p.slice(root.length + 1);
+    }
+    if (/^[A-Za-z]:\//.test(p) || p.startsWith('/')) return null;
+    return p;
+  }
+
+  function clearActiveFileDeleted() {
+    if (!activeFileDeleted) return;
+    activeFileDeleted = false;
+    if (activeFileNameEl) {
+      activeFileNameEl.textContent = activeFile.name;
+      activeFileNameEl.removeAttribute('title');
+    }
+  }
+
+  function markActiveFileDeleted(deletedRel, deletedAbs, isDir) {
+    const activeRel = relativePathForActiveFile();
+    let affected = false;
+    if (activeRel && deletedRel) {
+      const aKey = pathCompareKey(activeRel);
+      const dKey = pathCompareKey(cleanRelPath(deletedRel));
+      affected = aKey === dKey || aKey.startsWith(dKey + '/');
+    }
+    if (!affected && deletedAbs && activeFile.path) {
+      const aKey = pathCompareKey(activeFile.path);
+      const dKey = pathCompareKey(deletedAbs);
+      affected = aKey === dKey || aKey.startsWith(dKey + '/');
+    }
+    if (!affected || activeFileDeleted) return;
+    activeFileDeleted = true;
+    activeFile.dirty = true;
+    if (autoSaveTimeout) { clearTimeout(autoSaveTimeout); autoSaveTimeout = null; }
+    if (activeFileNameEl) {
+      activeFileNameEl.textContent = activeFile.name + ' (deleted)';
+      activeFileNameEl.title = 'This file was deleted outside the editor. Your work is kept in the editor buffer; Save will recreate it.';
+    }
+    showStatus(activeFile.name + ' was deleted outside the editor. Unsaved changes are kept in the editor.', 'warn');
+  }
+
+  function updateActiveFilePathOnRename(oldRel, newRel, oldAbs, newAbs) {
+    if (!activeFile.path) return;
+    const beforeRel = relativePathForActiveFile();
+    const wasExactFile = Boolean(
+      (oldAbs && pathCompareKey(activeFile.path) === pathCompareKey(oldAbs))
+      || (beforeRel && oldRel && pathCompareKey(beforeRel) === pathCompareKey(oldRel))
+    );
+    let retargeted = null;
+
+    if (oldAbs && newAbs) {
+      const ap = normalizePath(activeFile.path);
+      const aKey = pathCompareKey(ap);
+      const oKey = pathCompareKey(oldAbs);
+      if (aKey === oKey || aKey.startsWith(oKey + '/')) {
+        retargeted = normalizePath(newAbs) + ap.slice(normalizePath(oldAbs).length);
+      }
+    }
+    if (!retargeted) {
+      const activeRel = relativePathForActiveFile();
+      if (activeRel && oldRel
+        && (pathCompareKey(activeRel) === pathCompareKey(oldRel)
+          || pathCompareKey(activeRel).startsWith(pathCompareKey(oldRel) + '/'))) {
+        const newActiveRel = newRel + activeRel.slice(oldRel.length);
+        const current = normalizePath(activeFile.path);
+        if (/^[A-Za-z]:\//.test(current) || current.startsWith('/')) {
+          const root = cleanRelPath(currentRootPath || '');
+          retargeted = root ? root + '/' + newActiveRel : newActiveRel;
+        } else {
+          retargeted = newActiveRel;
+        }
+      }
+    }
+    if (!retargeted) return;
+
+    activeFile.path = retargeted;
+    clearActiveFileDeleted();
+    if (wasExactFile) {
+      activeFile.name = newRel.split('/').pop();
+      activeFile.ext = extOf(activeFile.name);
+      if (activeFileNameEl) activeFileNameEl.textContent = activeFile.name;
+    }
+  }
+
+  async function authorizeDesktopTreePath(absolutePath) {
+    if (!absolutePath || !window.pywebview || !window.pywebview.api
+      || typeof window.pywebview.api.authorize_path !== 'function') return;
+    try {
+      await window.pywebview.api.authorize_path(absolutePath);
+    } catch (err) {
+      console.warn('BoronCode: could not authorize created path for desktop reads:', err);
+    }
+  }
+
+  function insertCreatedTreeNode(ev) {
+    if (!currentTreeData) return false;
+    const rel = cleanRelPath(ev.path);
+    if (!rel || isIgnoredTreePath(rel)) return false;
+    if (treePathIndex.has(pathCompareKey(rel))) return false;
+    const parentRel = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+    const name = rel.split('/').pop();
+    if (!name) return false;
+    const parentEntry = getParentTreeEntry(parentRel);
+    // Only insert when the parent directory is already loaded in the tree
+    // (all folders are loaded eagerly; collapsed folders still get the
+    // node inside their hidden group, preserving their collapsed state).
+    if (!parentEntry || !parentEntry.kidsEl) return false;
+    const parentChildren = parentRel
+      ? (parentEntry.node ? parentEntry.node.children : null)
+      : currentTreeData;
+    if (!parentChildren) return false;
+
+    const node = ev.isDir
+      ? { __type__: 'dir', children: {} }
+      : { __type__: 'file', ...(ev.absolutePath ? { desktopPath: ev.absolutePath } : {}) };
+    const refEl = insertionReferenceEl(parentRel, { name, isDir: !!ev.isDir }, null);
+    const depth = parentRel ? parentRel.split('/').length : 0;
+    parentChildren[name] = node;
+    const frag = buildTreeNodes({ [name]: node }, depth, parentRel);
+    // Move the button (and folder group) out of the temp wrapper so the
+    // indentation groups of existing siblings are unchanged.
+    while (frag.firstChild) parentEntry.kidsEl.insertBefore(frag.firstChild, refEl);
+    syncChildrenObjectOrder(parentRel);
+    if (ev.absolutePath) authorizeDesktopTreePath(ev.absolutePath);
+
+    if (activeFileDeleted && activeFile.path) {
+      const activeRel = relativePathForActiveFile();
+      const recreated = (ev.absolutePath
+        && pathCompareKey(ev.absolutePath) === pathCompareKey(activeFile.path))
+        || (activeRel && ev.path
+          && pathCompareKey(cleanRelPath(ev.path)) === pathCompareKey(activeRel));
+      if (recreated) clearActiveFileDeleted();
+    }
+    return true;
+  }
+
+  function removeDeletedTreeNode(ev) {
+    if (!currentTreeData) return false;
+    const entry = findEntryByRelOrAbsolute(ev.path, ev.absolutePath);
+    if (!entry) return false;
+    const targetRel = entry.relPath;
+    markActiveFileDeleted(targetRel, ev.absolutePath || (entry.node ? entry.node.desktopPath : null), entry.isDir);
+
+    const parentEntry = getParentTreeEntry(entry.parentRel);
+    const parentChildren = entry.parentRel
+      ? (parentEntry && parentEntry.node ? parentEntry.node.children : null)
+      : currentTreeData;
+    if (parentChildren) delete parentChildren[entry.name];
+
+    const doomed = [];
+    treePathIndex.forEach((candidate, key) => {
+      if (candidate.relPath === targetRel || candidate.relPath.startsWith(targetRel + '/')) doomed.push(key);
+    });
+    doomed.forEach(key => treePathIndex.delete(key));
+    if (entry.buttonEl) entry.buttonEl.remove();
+    if (entry.kidsEl) entry.kidsEl.remove();
+    return true;
+  }
+
+  function applyRenamedTreeNode(ev) {
+    if (!currentTreeData) return false;
+    const newRel = cleanRelPath(ev.path);
+    if (!newRel) return false;
+    const entry = findEntryByRelOrAbsolute(ev.oldPath, ev.oldAbsolutePath);
+    if (!entry) return insertCreatedTreeNode({ ...ev, path: newRel });
+
+    const oldRel = entry.relPath;
+    if (newRel === oldRel) return true;
+    if (isIgnoredTreePath(newRel)) {
+      return removeDeletedTreeNode({ path: oldRel, absolutePath: ev.oldAbsolutePath });
+    }
+
+    const newName = newRel.split('/').pop();
+    const newParentRel = newRel.includes('/') ? newRel.slice(0, newRel.lastIndexOf('/')) : '';
+    const destExisting = treePathIndex.get(pathCompareKey(newRel));
+    if (destExisting && destExisting !== entry) {
+      removeDeletedTreeNode({ path: destExisting.relPath, absolutePath: destExisting.node ? destExisting.node.desktopPath : null });
+    }
+
+    const newParentEntry = getParentTreeEntry(newParentRel);
+    if (!newParentEntry || !newParentEntry.kidsEl) {
+      return removeDeletedTreeNode({ path: oldRel, absolutePath: ev.oldAbsolutePath });
+    }
+    const oldParentRel = entry.parentRel;
+    const oldParentEntry = getParentTreeEntry(oldParentRel);
+    const oldChildren = oldParentRel
+      ? (oldParentEntry && oldParentEntry.node ? oldParentEntry.node.children : null)
+      : currentTreeData;
+    const newChildren = newParentRel
+      ? (newParentEntry.node ? newParentEntry.node.children : null)
+      : currentTreeData;
+    if (!oldChildren || !newChildren) return false;
+
+    const refEl = insertionReferenceEl(newParentRel, { name: newName, isDir: entry.isDir }, entry);
+    delete oldChildren[entry.name];
+
+    const affected = [];
+    treePathIndex.forEach(candidate => {
+      if (candidate.relPath === oldRel || candidate.relPath.startsWith(oldRel + '/')) affected.push(candidate);
+    });
+    affected.forEach(candidate => treePathIndex.delete(pathCompareKey(candidate.relPath)));
+    const oldAbsNorm = ev.oldAbsolutePath ? normalizePath(ev.oldAbsolutePath) : null;
+    const newAbsNorm = ev.absolutePath ? normalizePath(ev.absolutePath) : null;
+    affected.forEach(candidate => {
+      const suffix = candidate.relPath.slice(oldRel.length);
+      const isMovedEntry = candidate === entry;
+      candidate.relPath = newRel + suffix;
+      if (isMovedEntry) {
+        candidate.name = newName;
+        candidate.parentRel = newParentRel;
+      } else if (candidate.parentRel === oldRel) {
+        candidate.parentRel = newRel;
+      } else if (candidate.parentRel && candidate.parentRel.startsWith(oldRel + '/')) {
+        candidate.parentRel = newRel + candidate.parentRel.slice(oldRel.length);
+      }
+      if (candidate.node && candidate.node.desktopPath && oldAbsNorm && newAbsNorm) {
+        const dp = normalizePath(candidate.node.desktopPath);
+        if (pathCompareKey(dp).startsWith(pathCompareKey(oldAbsNorm))) {
+          candidate.node.desktopPath = newAbsNorm + dp.slice(oldAbsNorm.length);
+        }
+      }
+      treePathIndex.set(pathCompareKey(candidate.relPath), candidate);
+    });
+    if (entry.node && !entry.isDir && newAbsNorm) entry.node.desktopPath = newAbsNorm;
+    newChildren[newName] = entry.node;
+
+    const labelNode = Array.from(entry.buttonEl.childNodes)
+      .find(child => child.nodeType === 3 && child.textContent.trim());
+    if (labelNode) labelNode.textContent = newName;
+    if (!entry.isDir) {
+      const icon = entry.buttonEl.querySelector('img.tree-icon');
+      if (icon) {
+        icon.src = '/static/icons/' + fileIconForName(newName);
+        icon.title = newName + ' file';
+      }
+    }
+    entry.buttonEl.dataset.treePath = newRel;
+
+    newParentEntry.kidsEl.insertBefore(entry.buttonEl, refEl);
+    if (entry.isDir && entry.kidsEl) newParentEntry.kidsEl.insertBefore(entry.kidsEl, refEl);
+    if (oldParentRel !== newParentRel) syncChildrenObjectOrder(oldParentRel);
+    syncChildrenObjectOrder(newParentRel);
+
+    updateActiveFilePathOnRename(oldRel, newRel, ev.oldAbsolutePath, ev.absolutePath);
+    if (ev.absolutePath) authorizeDesktopTreePath(ev.absolutePath);
+    return true;
+  }
+
+  function pairDeleteCreateForActiveFile(events) {
+    // Some platforms report a rename as delete+create. Pair those only
+    // when the deleted path is the open file (or its ancestor folder):
+    // unrelated same-batch churn (e.g. git checkout) must not be
+    // misread as a rename of the active document.
+    const used = new Set();
+    const syntheticByCreateIndex = new Map();
+    const activeRel = relativePathForActiveFile();
+    const isActiveAffected = (ev) => {
+      if (activeRel && ev.path) {
+        const aKey = pathCompareKey(activeRel);
+        const dKey = pathCompareKey(cleanRelPath(ev.path));
+        if (aKey === dKey || aKey.startsWith(dKey + '/')) return true;
+      }
+      if (ev.absolutePath && activeFile.path) {
+        const aKey = pathCompareKey(activeFile.path);
+        const dKey = pathCompareKey(ev.absolutePath);
+        return aKey === dKey || aKey.startsWith(dKey + '/');
+      }
+      return false;
+    };
+    events.forEach((ev, i) => {
+      if (!ev || ev.type !== 'deleted' || !isActiveAffected(ev)) return;
+      const delRel = cleanRelPath(ev.path);
+      const delParent = delRel.includes('/') ? delRel.slice(0, delRel.lastIndexOf('/')) : '';
+      const createIdx = events.findIndex((candidate, j) =>
+        j !== i && !used.has(j) && candidate && candidate.type === 'created'
+        && Boolean(candidate.isDir) === Boolean(ev.isDir)
+        && cleanRelPath(candidate.path).split('/').slice(0, -1).join('/') === delParent);
+      if (createIdx >= 0) {
+        used.add(i);
+        used.add(createIdx);
+        syntheticByCreateIndex.set(createIdx, {
+          type: 'renamed',
+          path: events[createIdx].path,
+          absolutePath: events[createIdx].absolutePath,
+          oldPath: ev.path,
+          oldAbsolutePath: ev.absolutePath,
+          isDir: ev.isDir,
+        });
+      }
+    });
+    if (!syntheticByCreateIndex.size) return events;
+    const out = [];
+    events.forEach((ev, i) => {
+      if (syntheticByCreateIndex.has(i)) out.push(syntheticByCreateIndex.get(i));
+      else if (!used.has(i)) out.push(ev);
+    });
+    return out;
+  }
+
+  function applyWorkspaceFsEvents(events) {
+    if (!currentTreeData || !Array.isArray(events)) return;
+    pairDeleteCreateForActiveFile(events).forEach(ev => {
+      try {
+        if (!ev || !ev.type) return;
+        if (ev.type === 'created') insertCreatedTreeNode(ev);
+        else if (ev.type === 'deleted') removeDeletedTreeNode(ev);
+        else if (ev.type === 'renamed') applyRenamedTreeNode(ev);
+        // 'modified' intentionally ignored: it does not change the tree.
+      } catch (err) {
+        console.warn('BoronCode: failed to apply filesystem event:', err, ev);
+      }
+    });
+  }
+
+  function queueWorkspaceFsEvents(events) {
+    if (!events.length) return;
+    pendingFsEvents.push(...events);
+    if (!fsFlushTimer) {
+      fsFlushTimer = setTimeout(() => {
+        fsFlushTimer = null;
+        const batch = pendingFsEvents;
+        pendingFsEvents = [];
+        applyWorkspaceFsEvents(batch);
+      }, 75);
+    }
+  }
+
+  function connectWorkspaceEvents() {
+    if (workspaceEventSource || typeof EventSource === 'undefined') return;
+    try {
+      workspaceEventSource = new EventSource('/workspace-events');
+    } catch (err) {
+      console.warn('BoronCode: filesystem event stream unavailable:', err);
+      workspaceEventSource = null;
+      return;
+    }
+    workspaceEventSource.onmessage = (e) => {
+      try {
+        const data = JSON.parse(e.data);
+        if (data && data.root) serverWatchRoot = data.root;
+        if (data && Array.isArray(data.events) && data.events.length) {
+          queueWorkspaceFsEvents(data.events);
+        }
+      } catch (err) {
+        console.warn('BoronCode: ignored malformed filesystem event:', err);
+      }
+    };
+    workspaceEventSource.onerror = () => {
+      // EventSource reconnects automatically; deliberately no polling.
+    };
+  }
+
+  function disconnectWorkspaceEvents() {
+    if (workspaceEventSource) {
+      workspaceEventSource.close();
+      workspaceEventSource = null;
+    }
+    if (fsFlushTimer) { clearTimeout(fsFlushTimer); fsFlushTimer = null; }
+    pendingFsEvents = [];
+  }
+
+  function watchWorkspaceAt(absolutePath) {
+    disconnectWorkspaceEvents();
+    fetch('/watch-workspace', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: absolutePath }),
+    })
+      .then(handleJsonResponse)
+      .then((data) => {
+        if (data.status !== 'success') console.warn('BoronCode: watcher start failed:', data.message);
+      })
+      .catch(() => {})
+      .then(() => connectWorkspaceEvents());
+  }
+
+  function stopWatchingWorkspace() {
+    disconnectWorkspaceEvents();
+    try {
+      fetch('/unwatch-workspace', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+        keepalive: true,
+      }).catch(() => {});
+    } catch (err) { /* server unreachable; nothing to release */ }
+  }
+
+  window.addEventListener('pagehide', () => stopWatchingWorkspace());
 
 
   const aiModalBtn = el('aiModalBtn');
@@ -1586,6 +2170,11 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   if (linesStatusText) linesStatusText.textContent = 'Hide Line Numbers';
+
+  // Watch the server workspace by default; opening a folder via the
+  // desktop dialog repoints the watcher at that folder, and handle-backed
+  // pickers (which expose no absolute path) stop it in openFolderPicker.
+  connectWorkspaceEvents();
 
   console.log('BoronCode: UI initialized. File menu handlers bound.');
 });

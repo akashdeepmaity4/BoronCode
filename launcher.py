@@ -29,6 +29,7 @@ class DesktopFileApi:
 
     def __init__(self):
         self._authorized_files = set()
+        self._authorized_roots = set()
         self._lock = threading.Lock()
 
     @staticmethod
@@ -45,6 +46,26 @@ class DesktopFileApi:
         normalized = self._normalize(path)
         with self._lock:
             return normalized in self._authorized_files
+
+    def authorize_path(self, path):
+        """Authorize a file created/renamed externally inside an opened folder.
+
+        The folder dialog authorizes every file present at open time; files
+        created afterwards (reported by the filesystem watcher) are only
+        authorized when they are existing files under one of those roots.
+        """
+        if not isinstance(path, str) or not path:
+            return {'status': 'error', 'message': 'Invalid file path.'}
+        normalized = self._normalize(path)
+        parts = [part.lower() for part in normalized.replace('\\', '/').split('/')]
+        if '.git' in parts or not os.path.isfile(normalized):
+            return {'status': 'error', 'message': 'File is not available.'}
+        with self._lock:
+            roots = list(self._authorized_roots)
+        if not any(normalized == root or normalized.startswith(root + os.sep) for root in roots):
+            return {'status': 'error', 'message': 'File is outside the opened folder.'}
+        self._authorize(normalized)
+        return {'status': 'success', 'path': normalized}
 
     def open_file_dialog(self):
         selected = webview.windows[0].create_file_dialog(
@@ -63,6 +84,8 @@ class DesktopFileApi:
         if not selected:
             return None
         root = os.path.abspath(selected[0])
+        with self._lock:
+            self._authorized_roots.add(self._normalize(root))
         tree = {}
         for current, dirs, files in os.walk(root):
             dirs[:] = sorted(name for name in dirs if name != '.git')
@@ -118,7 +141,7 @@ class DesktopFileApi:
             return {'status': 'error', 'message': str(error)}
 
 if __name__ == "__main__":
-    webview.create_window(
+    window = webview.create_window(
         title="Boron Code",
         url=app,
         width=1920,
@@ -126,4 +149,10 @@ if __name__ == "__main__":
         resizable=True,
         js_api=DesktopFileApi(),
     )
+    try:
+        from app.app import workspace_watcher
+
+        window.events.closing += lambda: workspace_watcher.stop()
+    except Exception:
+        pass
     webview.start()

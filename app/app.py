@@ -17,10 +17,23 @@ import urllib.request
 import urllib.error
 import urllib.parse
 import json
+import queue
+import atexit
+
+try:
+    from .file_watcher import WorkspaceFileWatcher
+except ImportError:  # run directly as `python app/app.py`
+    from file_watcher import WorkspaceFileWatcher
 
 app = Flask(__name__, template_folder='../templates', static_folder='../static')
 
 WORKSPACE_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+
+# Single native watcher for the currently open workspace. Replaced (old
+# observer stopped) when POST /watch-workspace switches roots, stopped on
+# /unwatch-workspace, and released at interpreter exit via atexit.
+workspace_watcher = WorkspaceFileWatcher()
+atexit.register(workspace_watcher.stop)
 
 def is_git_restricted(path_str):
     """Block any path that touches a .git directory."""
@@ -273,6 +286,101 @@ def list_workspace():
         return jsonify({'status': 'success', 'root': WORKSPACE_ROOT, 'entries': entries})
     except Exception as e:
         return jsonify({'status': 'error', 'message': str(e)}), 500
+
+
+def resolve_watch_root(raw_path):
+    """Resolve a directory to watch; '' when it is not a usable directory.
+
+    With no path the server workspace root is watched. Relative paths stay
+    inside the workspace (same containment as the other routes); an
+    absolute path is accepted only for an existing directory the client
+    explicitly opened (e.g. chosen in the desktop folder dialog).
+    """
+    if raw_path is None or (isinstance(raw_path, str) and not raw_path.strip()):
+        return WORKSPACE_ROOT if os.path.isdir(WORKSPACE_ROOT) else ''
+    if not isinstance(raw_path, str):
+        return ''
+    cleaned = ''.join(c for c in raw_path.strip() if c not in '\x00\r\n')
+    if not cleaned or is_git_restricted(cleaned):
+        return ''
+    if os.path.isabs(cleaned):
+        candidate = os.path.abspath(cleaned)
+    else:
+        candidate = resolve_workspace_path(cleaned)
+    if not candidate or is_git_restricted(candidate) or not os.path.isdir(candidate):
+        return ''
+    return candidate
+
+
+@app.route('/watch-workspace', methods=['POST'])
+def watch_workspace():
+    """Start (or switch) native watching for the given workspace directory."""
+    data = request.get_json(silent=True) or {}
+    root = resolve_watch_root(data.get('path') or data.get('root'))
+    if not root:
+        return jsonify({'status': 'error', 'message': 'Invalid or missing workspace directory.'}), 400
+    result = workspace_watcher.start(root)
+    return jsonify({
+        'status': result.get('status', 'success'),
+        'watching': result.get('watching', False),
+        'available': result.get('available', False),
+        'root': result.get('root'),
+    })
+
+
+@app.route('/unwatch-workspace', methods=['POST'])
+def unwatch_workspace():
+    """Stop watching and release the native observer."""
+    workspace_watcher.stop()
+    return jsonify({'status': 'success', 'watching': False, 'available': workspace_watcher.available, 'root': None})
+
+
+@app.route('/watch-status', methods=['GET'])
+def watch_status():
+    result = workspace_watcher.status()
+    return jsonify({
+        'status': 'success',
+        'watching': result.get('watching', False),
+        'available': result.get('available', False),
+        'root': result.get('root'),
+    })
+
+
+@app.route('/workspace-events', methods=['GET'])
+def workspace_events():
+    """Server-Sent Events stream of debounced filesystem event batches."""
+    if not workspace_watcher.is_watching:
+        # Default to the server workspace until the client reports the
+        # folder it actually opened via POST /watch-workspace.
+        workspace_watcher.start(WORKSPACE_ROOT)
+    events_queue = workspace_watcher.subscribe()
+
+    def generate():
+        try:
+            initial = {
+                'type': 'connected',
+                'events': [],
+                'root': workspace_watcher.root,
+                'watching': workspace_watcher.is_watching,
+                'available': workspace_watcher.available,
+            }
+            yield f"data: {json.dumps(initial)}\n\n"
+            while True:
+                try:
+                    payload = events_queue.get(timeout=15)
+                except queue.Empty:
+                    yield ': keep-alive\n\n'
+                    continue
+                yield f"data: {json.dumps(payload)}\n\n"
+        finally:
+            workspace_watcher.unsubscribe(events_queue)
+
+    response = app.response_class(generate(), mimetype='text/event-stream')
+    response.headers['Cache-Control'] = 'no-cache'
+    response.headers['X-Accel-Buffering'] = 'no'
+    # No explicit Connection header: it is hop-by-hop, and wsgiref (the
+    # pywebview desktop server) rejects it, which would break the stream.
+    return response
 
 
 def iter_search_roots():
