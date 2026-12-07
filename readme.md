@@ -2,7 +2,7 @@
 
 # BORON CODE
 
-Lightweight, low-storage code editor built on **Monaco Editor** with an offline fallback using **CodeJar + Prism.js**, a native OS terminal launcher (Windows Terminal, Terminal.app, or x-terminal-emulator) rooted at the project folder, an inbuilt **C compiler**, a **Python interpreter**, a **File Tree**, a custom UI, and custom syntax highlighting for every coding language — all in **under 20 MB**, with a **33 MB self-cleaning runtime environment** and **no Electron overhead**. Boron Code is made for devices with low storage.
+Lightweight, low-storage code editor built on **Monaco Editor** with an offline fallback using **CodeJar + Prism.js**, a native OS terminal launcher rooted at the project folder, an inbuilt **C compiler** (yes, under 20 MB), a **Python interpreter**, a **File Tree**, a custom UI, and custom syntax highlighting for every coding language — all in **under 20 MB**, with a **33 MB self-cleaning runtime environment** and **no Electron overhead**. Boron Code is made for devices with low storage.
 
 [![Python](https://img.shields.io/badge/python-3670A0?style=for-the-badge&logo=python&logoColor=ffdd54)](https://python.org)
 [![Bash](https://img.shields.io/badge/Bash-1f425f?style=for-the-badge&logo=gnu-bash&logoColor=white)](https://www.gnu.org/software/bash/)
@@ -12,7 +12,7 @@ Lightweight, low-storage code editor built on **Monaco Editor** with an offline 
 [![Flask](https://img.shields.io/badge/flask-%23000.svg?style=for-the-badge&logo=flask&logoColor=white)](https://flask.palletsprojects.com)
 
 ![License](https://img.shields.io/badge/license-MIT-blue)
-![Version](https://img.shields.io/badge/version-1.0.1-brightgreen)
+![Version](https://img.shields.io/badge/version-4.1.0-green)
 ![ParentProduct](https://img.shields.io/badge/aBoronSuiteProduct-yellow)
 
 <br/>
