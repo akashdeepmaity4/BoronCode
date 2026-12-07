@@ -1,123 +1,238 @@
-# BORON CODE 
+<div align="center">
 
-Light-weight, low-storage Code Editor with Monaco Editor with offline fallback using Codejar combined Prism.js, a native OS terminal launcher (Windows Terminal, Terminal.app, or x-terminal-emulator) rooted at the project folder, inbuilt C compiler, a python interpreter and File Tree, custom UI, and custom syntax highlighting for each coding language. With the total file size of <20 MBs and 33 MBs of total self-cleaning runtime environment, and no electron overhead, Boron Code is made for devices with low storage.
+# BORON CODE
 
-![Python](https://img.shields.io/badge/python-3670A0?style=for-the-badge&logo=python&logoColor=ffdd54) ![Bash](https://img.shields.io/badge/Bash-1f425f?style=for-the-badge&logo=gnu-bash&logoColor=white) ![HTML5](https://img.shields.io/badge/html5-%23E34F26.svg?style=for-the-badge&logo=html5&logoColor=white) ![Git](https://img.shields.io/badge/git-%23F05033.svg?style=for-the-badge&logo=git&logoColor=white) ![GitHub](https://img.shields.io/badge/github-%23121011.svg?style=for-the-badge&logo=github&logoColor=white) ![Flask](https://img.shields.io/badge/flask-%23000.svg?style=for-the-badge&logo=flask&logoColor=white)
- 
-## WHAT'S NEW !!
-![License](https://img.shields.io/badge/license-MIT-blue) ![Version](https://img.shields.io/badge/version-1.0.1-brightgreen) ![ParentProduct](https://img.shields.io/badge/aBoronSuiteProduct-yellow)
+Lightweight, low-storage code editor built on **Monaco Editor** with an offline fallback using **CodeJar + Prism.js**, a native OS terminal launcher (Windows Terminal, Terminal.app, or x-terminal-emulator) rooted at the project folder, an inbuilt **C compiler**, a **Python interpreter**, a **File Tree**, a custom UI, and custom syntax highlighting for every coding language — all in **under 20 MB**, with a **33 MB self-cleaning runtime environment** and **no Electron overhead**. Boron Code is made for devices with low storage.
 
-✅ Monaco Editor, Codejar + Prism.js fallback - dynamically cycles through three CDNs (jsdelivr, unpkg, cdnjs) if Monaco Editor fails to load and then resorts to prism.js for offline support of 280+ languages.
+[![Python](https://img.shields.io/badge/python-3670A0?style=for-the-badge&logo=python&logoColor=ffdd54)](https://python.org)
+[![Bash](https://img.shields.io/badge/Bash-1f425f?style=for-the-badge&logo=gnu-bash&logoColor=white)](https://www.gnu.org/software/bash/)
+[![HTML5](https://img.shields.io/badge/html5-%23E34F26.svg?style=for-the-badge&logo=html5&logoColor=white)](https://developer.mozilla.org/docs/Web/HTML)
+[![Git](https://img.shields.io/badge/git-%23F05033.svg?style=for-the-badge&logo=git&logoColor=white)](https://git-scm.com)
+[![GitHub](https://img.shields.io/badge/github-%23121011.svg?style=for-the-badge&logo=github&logoColor=white)](https://github.com)
+[![Flask](https://img.shields.io/badge/flask-%23000.svg?style=for-the-badge&logo=flask&logoColor=white)](https://flask.palletsprojects.com)
 
-✅ Packaged TinyCC C compiler and a Python interpreter within the application to make it beginner friendly without bloating it too much. 
+![License](https://img.shields.io/badge/license-MIT-blue)
+![Version](https://img.shields.io/badge/version-1.0.1-brightgreen)
+![ParentProduct](https://img.shields.io/badge/aBoronSuiteProduct-yellow)
 
-✅Native terminal calling to user's default terminal app, AI-modal for AI chat via an API or a Local server.
+<br/>
 
-## Preview - Dashboard 
+[**Download for Windows**](https://github.com/akashdeepmaity4/BoronCode/releases/latest/download/BoronCode.exe) · [**Releases**](https://github.com/akashdeepmaity4/boroncode/releases/latest) · [**Documentation**](workflowandcontext.md) · [**FAQ**](FAQs.md)
+
+</div>
+
+---
+
+## Table of Contents
+
+- [What's New](#-whats-new-)
+- [Preview](#-preview)
+- [Features](#-features)
+- [Highlights](#-highlights)
+- [Keyboard Shortcuts](#️-keyboard-shortcuts)
+- [Tech Stack](#-tech-stack)
+- [Project Structure](#️-project-structure)
+- [Dependencies](#-dependencies)
+- [Installation](#️-installation)
+- [How to Use](#-how-to-use)
+- [Documentation & FAQ](#-documentation--faq)
+- [License](#-license)
+- [Trademark & Copyright](#️-trademark--copyright)
+
+---
+
+## What's New
+
+|     |                                                                                                                                                                                                                     |
+| :-- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1.  | **Monaco Editor, CodeJar + Prism.js fallback** — dynamically cycles through three CDNs (jsDelivr, unpkg, cdnjs) if Monaco Editor fails to load, then resorts to Prism.js for offline support of **280+ languages**. |
+| 2.  | **Packaged compilers & interpreters** — a bundled **TinyCC C compiler** and a **Python interpreter** ship inside the app, making it beginner friendly without bloating it too much.                                 |
+| 3.  | **Native terminal + AI hub** — native terminal calling to the user's default terminal app, plus an AI modal for AI chat via an API or a local server.                                                               |
+
+---
+
+## Preview
+
+<div align="center">
+
+### Dashboard — Dark Mode
+
 ![landing](assets/dark-mode-default.png)
-> ATTENTION: This is a brief introduction to this project, meant for onboarding and getting started. To see examples, details, project explainations and implementation, refer to [Details.](workflowandcontext.md)
 
+</div>
 
-## Trademark and Copyright infringement prevention
+> **ATTENTION:** This is a brief introduction to this project, meant for onboarding and getting started. To see examples, details, project explanations and implementation, refer to [Details.](workflowandcontext.md)
 
-This is not in any way a tutorial, or a copy of any other 'editor', 'brand' or 'product'. Any similarities are purely coincidental. The author will NOT be held responsible for any forks or copies of this software which may immitate any of the above mentioned items.
+### Gallery
 
+|              Light Mode              |                  Multiple Selections                   |
+| :----------------------------------: | :----------------------------------------------------: |
+| ![light mode](assets/light-mode.png) | ![multiple selections](assets/multiple-selections.png) |
 
+|               While Working                |          AI Hub — API / Local          |
+| :----------------------------------------: | :------------------------------------: |
+| ![while working](assets/while-working.png) | ![AI hub](assets/ai-hub-api-local.png) |
 
+---
 
-## FEATURES
+## Features
 
-1. Monaco Editor as the IDE's code canvas, syntax highlighter and formatter
+| Feature                       | Description                                                                                                |
+| :---------------------------- | :--------------------------------------------------------------------------------------------------------- |
+| **Monaco Editor**             | The IDE's code canvas, syntax highlighter and formatter.                                                   |
+| **Native IDE layout**         | Sidebar and toolbar similar to popular IDEs and code editors.                                              |
+| **Featherweight**             | Very small size on drive and a minimal RAM footprint.                                                      |
+| **Language-aware formatting** | Custom indentation for each language, with indentation preservation.                                       |
+| **Offline-first**             | Graceful degradation from Monaco → CodeJar → Prism.js, so the editor keeps working even without a network. |
 
-1. Sidebar and toolbar similar to popular IDEs and code editors
+---
 
-1. Very small size on drive and minimal RAM footprint
+## Highlights
 
-1. Custom indentation for each Language & Indentation preservation
+- **AI, your way** — a custom native window for chatting with AI, whether with a local model or via an API.
+- **Runs anywhere** — from old legacy devices to modern powerhouses.
+- **Deploy how you like** — use it on localhost, natively as a web app, or as a full-fledged Windows application.
 
+---
 
-## HIGHLIGHTS
+## Keyboard Shortcuts
 
-1. A custom native window for chatting with AI, whether with a Local Model or via an API
+| Shortcut                | Action                                                                                                     | Implementation                             |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| `Ctrl + N`              | New file in root/target directory                                                                          | Triggers sidebar button or fallback prompt |
+| `Ctrl + Shift + N`      | New folder in root/target directory                                                                        | Triggers the new-folder action             |
+| ``Ctrl + ` ``           | Open native OS terminal in the opened project root (active file's folder, then temp, if no folder is open) | Calls `POST /launch-native-terminal`       |
+| `Ctrl + S`              | Save active file                                                                                           | Calls `POST /save-file`                    |
+| `Ctrl + Z`              | Undo inside editor                                                                                         | Executes `document.execCommand('undo')`    |
+| `Ctrl + Y`              | Redo inside editor                                                                                         | Executes `document.execCommand('redo')`    |
+| `Ctrl + X`              | Cut selected text                                                                                          | Executes `document.execCommand('cut')`     |
+| `Ctrl + C`              | Copy selected text                                                                                         | Executes `document.execCommand('copy')`    |
+| `Ctrl + V`              | Paste copied text                                                                                          | Standard native canvas paste               |
+| `Ctrl + K` → `Ctrl + O` | Open directory picker                                                                                      | Triggers folder input picker               |
+| `Ctrl + O`              | Open single file picker                                                                                    | Triggers file input picker                 |
 
-1. Can be run on all devices, from old legacy devices to modern powerhorses
+> On macOS, use `Cmd` in place of `Ctrl` where your platform expects it.
 
-1. Can be used on Localhost, natively as a Webapp, or a full-pledged windows app
+---
 
+## Tech Stack
 
-## SHORTCUTS
+| Layer                 | Technology                                                                                                                                                          |
+| :-------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Backend**           | Python 3 + [Flask](https://flask.palletsprojects.com)                                                                                                               |
+| **Desktop shell**     | [pywebview](https://pywebview.flowrl.com) (native window, no Electron)                                                                                              |
+| **Editor**            | [Monaco Editor](https://microsoft.github.io/monaco-editor/) with [CodeJar](https://github.com/antonmedv/codejar) + [Prism.js](https://prismjs.com) offline fallback |
+| **File watching**     | [watchdog](https://github.com/gorakhargosh/watchdog)                                                                                                                |
+| **Bundled toolchain** | [TinyCC](https://bellard.org/tcc/) (C) + Python interpreter                                                                                                         |
+| **Packaging**         | [PyInstaller](https://pyinstaller.org)                                                                                                                              |
 
+---
 
-| Shortcut | Action | Implementation |
-| --- | --- | --- |
-| `Ctrl + N` | New file in root/target directory | Triggers sidebar button or fallback prompt |
-| `Ctrl + Shift + N` | New folder in root/target directory | Triggers the new-folder action |
-| ``Ctrl + ` `` | Open native OS terminal in the opened project root (active file's folder, then temp, if no folder is open) | Calls `POST /launch-native-terminal` |
-| `Ctrl + S` | Save active file | Calls `POST /save-file` |
-| `Ctrl + Z` | Undo inside editor | Executes `document.execCommand('undo')` |
-| `Ctrl + Y` | Redo inside editor | Executes `document.execCommand('redo')` |
-| `Ctrl + X` | Cut selected text | Executes `document.execCommand('cut')` |
-| `Ctrl + C` | Copy selected text | Executes `document.execCommand('copy')` |
-| `Ctrl + V` | Paste copied text | Standard native canvas paste |
-| `Ctrl + K` -> `Ctrl + O` | Open directory picker | Triggers folder input picker |
-| `Ctrl + O` | Open single file picker | Triggers file input picker |
+## Project Structure
 
-
-
-## DEPENDENCIES - (skip if downloading application from [Github Releases](https://github.com/akashdeepmaity4/boroncode/releases/latest))
-
-
-- Python 3.10+ (3.14 recommended)
-
-- Flask (Non-Negotiable)
-
-- Pywebview (For PWA)
-
-- Pyinstaller (For Windows Application)
-
-- Bash (only needed to run `.sh` files through Run File; the native terminal does not depend on it)
-
-
-## INSTALL DEPENDENCIES
-
+```text
+BoronCode/
+├── app/
+│   ├── app.py              # Flask app, file APIs, terminal launcher, AI proxy
+│   └── file_watcher.py     # Workspace file watcher (watchdog)
+├── templates/
+│   ├── index.html          # Editor shell
+│   └── apiform.html        # AI Hub form
+├── static/
+│   ├── css/style.css       # Custom UI theme
+│   ├── js/main.js          # Editor logic & shortcuts
+│   ├── js/fallback-editor.js
+│   └── vendor/             # TinyCC, CodeJar, Prism.js
+├── assets/                 # Screenshots & brand assets
+├── launcher.py             # pywebview desktop launcher
+├── requirements.txt
+├── workflowandcontext.md   # Deep-dive documentation
+└── FAQs.md
 ```
 
-pip install -r requirements.txt
+---
 
-```
+## Dependencies
 
+> **Skip this section** if you downloaded the application from [GitHub Releases](https://github.com/akashdeepmaity4/boroncode/releases/latest).
 
-## HOW TO USE
+- **Python 3.10+** (3.14 recommended)
+- **Flask** — non-negotiable
+- **pywebview** — for the PWA / native window
+- **PyInstaller** — for the Windows application build
+- **Bash** — only needed to run `.sh` files through _Run File_; the native terminal does not depend on it
 
+---
 
-### 1. Windows Application (Recommended for all windows users)
-
-> Note: x64 CPU Architecture is required for this build. x86 may work due to Backwards compatibility but with bugs. 
-
-1. Click to download the latest release from [BoronCode](https://github.com/akashdeepmaity4/BoronCode/releases/latest/download/BoronCode.exe)
-
-
-### 2. Progressive Webapp (Recommended for Linux / Mac users)
-
-1. Download the codebase.
+## Installation
 
 ```bash
-cd path/to/your/root
-git clone https://github.com/akashdeepmaity4/boroncode.git
+pip install -r requirements.txt
 ```
 
-2. Run Bash or Cmd in root directory of the codebase.
+---
 
-3. install the dependencies
+## How to Use
 
-4. run 'launcher.py' to launch the PWA (entire codebase should be downloaded to prevent any errors)
+### 1. Windows Application _(recommended for all Windows users)_
 
-> NOTE : Standalone for Linux / Mac coming soon ...
+> **Note:** x64 CPU architecture is required for this build. x86 may work due to backwards compatibility, but with bugs.
 
-```
+1. **[Download the latest release →](https://github.com/akashdeepmaity4/BoronCode/releases/latest/download/BoronCode.exe)**
+2. Run `BoronCode.exe`. No installer, no dependencies, no Electron.
 
-cd path/to/root/directory
+### 2. Progressive Web App _(recommended for Linux / macOS users)_
 
-python launcher.py
+1. Download the codebase:
 
-```
+   ```bash
+   cd path/to/your/root
+   git clone https://github.com/akashdeepmaity4/boroncode.git
+   ```
+
+2. Run Bash or Cmd in the root directory of the codebase.
+
+3. Install the dependencies:
+
+   ```bash
+   pip install -r requirements.txt
+   ```
+
+4. Run `launcher.py` to launch the PWA _(the entire codebase should be downloaded to prevent any errors)_:
+
+   ```bash
+   cd path/to/root/directory
+   python launcher.py
+   ```
+
+> **NOTE:** Standalone builds for Linux / macOS are coming soon…
+
+---
+
+## Documentation & FAQ
+
+- **[workflowandcontext.md](workflowandcontext.md)** — architecture, implementation details and workflow.
+- **[FAQs.md](FAQs.md)** — frequently asked questions.
+- **[Releases](https://github.com/akashdeepmaity4/boroncode/releases)** — changelogs and downloads.
+
+---
+
+## License
+
+Released under the **MIT License** — see [LICENSE](LICENSE) for the full text.
+
+---
+
+## Trademark & Copyright
+
+This is not in any way a tutorial, or a copy of any other 'editor', 'brand' or 'product'. Any similarities are purely coincidental. The author will **NOT** be held responsible for any forks or copies of this software which may imitate any of the above mentioned items.
+
+---
+
+<div align="center">
+
+**Part of the [BoronSuite](https://boronsuite.vercel.app) family.**
+
+If Boron Code is useful to you, consider giving the repo a STARRRRR : it helps more than you think.
+
+</div>
