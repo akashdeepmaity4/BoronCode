@@ -400,21 +400,142 @@ body {
   flex-shrink: 0;
 }
 
+.editor-tabs {
+  display: flex;
+  align-items: stretch;
+  align-self: stretch;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
 .editor-tab {
   display: inline-flex;
   align-items: center;
-  height: 30px;
-  padding: 0 12px;
+  gap: 8px;
+  height: 100%;
+  min-width: 100px;
+  max-width: 220px;
+  padding: 0 8px 0 12px;
+  flex: 0 1 auto;
+  cursor: pointer;
   border: 1px solid var(--border-color);
-  border-bottom-color: var(--bg-dark);
-  border-radius: 6px 6px 0 0;
+  border-top: 0;
+  border-right: 0;
+  border-bottom: 0;
+  border-radius: 0;
+  background-color: transparent;
+  color: var(--text-muted);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.editor-tab.active {
   background-color: var(--bg-dark);
   color: var(--text-main);
+  border-bottom: 2px solid var(--accent);
+}
+
+.editor-tab-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+
+.editor-tab-dirty {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: 0 0 auto;
+}
+
+.editor-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: 4px;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+  opacity: 0.7;
+}
+
+.editor-tab-close:hover {
+  opacity: 1;
+  background: var(--bg-hover);
 }
 
 #activeFileName {
   font-weight: 500;
   color: var(--text-main);
+}
+
+.tab-close-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.tab-close-dialog.hidden {
+  display: none;
+}
+
+.tab-close-dialog-card {
+  width: min(420px, calc(100vw - 32px));
+  padding: 20px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--menu-bg);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.4);
+}
+
+.tab-close-dialog-title {
+  margin-bottom: 8px;
+  color: var(--text-main);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.tab-close-dialog-message {
+  color: var(--text-muted);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.tab-close-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+.tab-dialog-button {
+  padding: 6px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  background: var(--bg-hover);
+  color: var(--text-main);
+  cursor: pointer;
+}
+
+.tab-dialog-button.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
 }
 
 .header-tools {

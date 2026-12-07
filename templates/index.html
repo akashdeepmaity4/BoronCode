@@ -273,9 +273,7 @@
 
     <main class="workspace">
       <div class="editor-header">
-        <div class="editor-tab" id="activeFileTab">
-          <span id="activeFileName">No file open</span>
-        </div>
+        <div class="editor-tabs" id="fileTabs" role="tablist" aria-label="Open files"></div>
         <div class="header-tools" id="editorHeaderTools" aria-hidden="true"></div>
       </div>
 
@@ -302,6 +300,19 @@
     <div class="ai-popup-footer">
       <input type="text" id="aiPopupInput" class="ai-popup-input" placeholder="Ask AI anything..." autocomplete="off">
       <button id="aiPopupSendBtn" class="ai-popup-send-btn">Send</button>
+    </div>
+  </div>
+
+  <div class="tab-close-dialog hidden" id="tabCloseDialog" role="dialog" aria-modal="true"
+    aria-labelledby="tabCloseDialogTitle">
+    <div class="tab-close-dialog-card">
+      <div class="tab-close-dialog-title" id="tabCloseDialogTitle">Save changes?</div>
+      <div class="tab-close-dialog-message" id="tabCloseDialogMessage"></div>
+      <div class="tab-close-dialog-actions">
+        <button class="tab-dialog-button" data-tab-choice="cancel">Cancel</button>
+        <button class="tab-dialog-button" data-tab-choice="discard">Discard</button>
+        <button class="tab-dialog-button primary" data-tab-choice="save">Save</button>
+      </div>
     </div>
   </div>
 

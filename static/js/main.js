@@ -1,14 +1,20 @@
 document.addEventListener('DOMContentLoaded', () => {
   'use strict';
 
-  const activeFile = {
+  let activeFile = {
+    id: null,
     path: null,
     handle: null,
     handleParent: null,
     name: 'untitled.py',
     ext: 'py',
     dirty: false,
+    deleted: false,
+    content: '',
+    viewState: null,
+    revision: 0,
   };
+  const openDocuments = [];
 
   let monacoEditor = null;
   let isMonacoReady = false;
@@ -47,7 +53,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const el = (id) => document.getElementById(id);
   const monacoContainer = el('monacoContainer');
-  const activeFileNameEl = el('activeFileName');
+  const fileTabs = el('fileTabs');
+  const tabCloseDialog = el('tabCloseDialog');
+  const tabCloseDialogMessage = el('tabCloseDialogMessage');
   const saveFileBtn = el('saveFileBtn');
   const runFileBtn = el('runFileBtn');
   const filePicker = el('filePicker');
@@ -112,6 +120,121 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function normalizePath(p) { return p ? p.replace(/\\/g, '/') : null; }
 
+  function renderFileTabs() {
+    if (!fileTabs) return;
+    fileTabs.replaceChildren();
+    openDocuments.forEach((documentState) => {
+      const tab = document.createElement('div');
+      tab.className = 'editor-tab' + (documentState === activeFile ? ' active' : '');
+      tab.setAttribute('role', 'tab');
+      tab.setAttribute('aria-selected', documentState === activeFile ? 'true' : 'false');
+      tab.tabIndex = documentState === activeFile ? 0 : -1;
+      tab.title = documentState.path || documentState.name;
+      if (documentState === activeFile && activeFileDeleted) {
+        tab.title = 'This file was deleted outside the editor. Save will recreate it.';
+      }
+
+      const label = document.createElement('span');
+      label.className = 'editor-tab-label';
+      label.textContent = documentState.name;
+      tab.appendChild(label);
+
+      if (documentState.dirty) {
+        const dirtyMark = document.createElement('span');
+        dirtyMark.className = 'editor-tab-dirty';
+        dirtyMark.setAttribute('aria-label', 'Unsaved changes');
+        tab.appendChild(dirtyMark);
+      }
+
+      const close = document.createElement('button');
+      close.className = 'editor-tab-close';
+      close.type = 'button';
+      close.textContent = '×';
+      close.title = 'Close ' + documentState.name;
+      close.setAttribute('aria-label', 'Close ' + documentState.name);
+      close.addEventListener('click', (event) => {
+        event.stopPropagation();
+        closeFileTab(documentState.id);
+      });
+      tab.appendChild(close);
+
+      tab.addEventListener('click', () => switchToFileDocument(documentState));
+      tab.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          switchToFileDocument(documentState);
+        }
+      });
+      fileTabs.appendChild(tab);
+    });
+  }
+
+  function persistActiveEditorState() {
+    if (!activeFile || !activeFile.id) return;
+    activeFile.content = getEditorContent();
+    if (monacoEditor && isMonacoReady) activeFile.viewState = monacoEditor.saveViewState();
+  }
+
+  function flushPendingAutoSave() {
+    if (!autoSaveTimeout) return;
+    clearTimeout(autoSaveTimeout);
+    autoSaveTimeout = null;
+    if (activeFile.dirty && (activeFile.path || activeFile.handle)) {
+      saveCurrentFile(true, activeFile);
+    }
+  }
+
+  function restoreDocumentViewState(documentState) {
+    if (documentState.viewState && monacoEditor && isMonacoReady) {
+      monacoEditor.restoreViewState(documentState.viewState);
+    }
+  }
+
+  function switchToFileDocument(documentState) {
+    if (!documentState || documentState === activeFile) return;
+    persistActiveEditorState();
+    flushPendingAutoSave();
+    activeFile = documentState;
+    activeFileDeleted = Boolean(documentState.deleted);
+    setEditorContent(documentState.content, documentState.name);
+    restoreDocumentViewState(documentState);
+    renderFileTabs();
+    focusEditor();
+  }
+
+  function openFileDocument(path, handle, label, parentHandle, content) {
+    const existing = openDocuments.find((documentState) => {
+      if (path && documentState.path) return pathCompareKey(path) === pathCompareKey(documentState.path);
+      return Boolean(handle && documentState.handle === handle);
+    });
+    if (existing) {
+      switchToFileDocument(existing);
+      return existing;
+    }
+    persistActiveEditorState();
+    flushPendingAutoSave();
+    const documentState = {
+      id: 'open-document-' + Date.now() + '-' + Math.random().toString(36).slice(2),
+      path: path || null,
+      handle: handle || null,
+      handleParent: parentHandle || null,
+      name: label || 'untitled.txt',
+      ext: extOf(label || 'untitled.txt'),
+      dirty: false,
+      deleted: false,
+      content: content || '',
+      viewState: null,
+      revision: 0,
+    };
+    openDocuments.push(documentState);
+    activeFile = documentState;
+    activeFileDeleted = false;
+    setEditorContent(documentState.content, documentState.name);
+    renderFileTabs();
+    focusEditor();
+    return documentState;
+  }
+
   function setActiveDocument(path, handle, label, parentHandle = null) {
     if (autoSaveTimeout) clearTimeout(autoSaveTimeout);
     autoSaveTimeout = null;
@@ -121,19 +244,95 @@ document.addEventListener('DOMContentLoaded', () => {
     if (label) {
       activeFile.name = label;
       activeFile.ext = extOf(label);
-      if (activeFileNameEl) activeFileNameEl.textContent = label;
     }
+    activeFile.content = getEditorContent();
     activeFile.dirty = false;
+    activeFile.deleted = false;
     activeFileDeleted = false;
-    if (activeFileNameEl) activeFileNameEl.removeAttribute('title');
+    if (!activeFile.id && activeFile.name !== 'No file open') {
+      activeFile.id = 'open-document-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+      activeFile.content = getEditorContent();
+      openDocuments.push(activeFile);
+    }
+    renderFileTabs();
+  }
+
+  function showTabClosePrompt(documentState) {
+    if (!tabCloseDialog || !tabCloseDialogMessage) return Promise.resolve('cancel');
+    tabCloseDialogMessage.textContent = `Do you want to save the changes you made to "${documentState.name}"?`;
+    tabCloseDialog.classList.remove('hidden');
+    return new Promise((resolve) => {
+      const finish = (choice) => {
+        tabCloseDialog.classList.add('hidden');
+        tabCloseDialog.removeEventListener('click', onClick);
+        document.removeEventListener('keydown', onKeyDown, true);
+        resolve(choice);
+      };
+      const onClick = (event) => {
+        const choice = event.target.closest('[data-tab-choice]');
+        if (choice) finish(choice.dataset.tabChoice);
+        else if (event.target === tabCloseDialog) finish('cancel');
+      };
+      const onKeyDown = (event) => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          finish('cancel');
+        }
+      };
+      tabCloseDialog.addEventListener('click', onClick);
+      document.addEventListener('keydown', onKeyDown, true);
+      const saveButton = tabCloseDialog.querySelector('[data-tab-choice="save"]');
+      if (saveButton) saveButton.focus();
+    });
+  }
+
+  async function closeFileTab(documentId) {
+    const documentState = openDocuments.find(item => item.id === documentId);
+    if (!documentState) return;
+    if (documentState.dirty) {
+      const choice = await showTabClosePrompt(documentState);
+      if (choice === 'cancel') return;
+      if (choice === 'save') {
+        if (activeFile !== documentState) switchToFileDocument(documentState);
+        await saveCurrentFile(false, documentState);
+        if (documentState.dirty) return;
+      }
+    }
+
+    const index = openDocuments.indexOf(documentState);
+    if (activeFile === documentState && autoSaveTimeout) {
+      clearTimeout(autoSaveTimeout);
+      autoSaveTimeout = null;
+    }
+    openDocuments.splice(index, 1);
+    if (activeFile === documentState) {
+      const next = openDocuments[Math.min(index, openDocuments.length - 1)];
+      if (next) {
+        activeFile = {
+          id: null, path: null, handle: null, handleParent: null,
+          name: 'No file open', ext: 'txt', dirty: false, deleted: false, content: '', viewState: null,
+        };
+        switchToFileDocument(next);
+      } else {
+        activeFile = {
+          id: null, path: null, handle: null, handleParent: null,
+          name: 'No file open', ext: 'txt', dirty: false, deleted: false, content: '', viewState: null,
+        };
+        setEditorContent('', 'No file open');
+        renderFileTabs();
+      }
+    } else {
+      renderFileTabs();
+    }
   }
 
   function triggerAutoSave() {
     if (autoSaveTimeout) clearTimeout(autoSaveTimeout);
     if (!activeFile.path && !activeFile.handle) return;
+    const documentState = activeFile;
     autoSaveTimeout = setTimeout(() => {
-      autoSaveTimeout = null;
-      saveCurrentFile(true);
+      if (activeFile === documentState) autoSaveTimeout = null;
+      saveCurrentFile(true, documentState);
     }, 1000);
   }
 
@@ -327,7 +526,9 @@ document.addEventListener('DOMContentLoaded', () => {
           monacoEditor.onDidChangeModelContent(() => {
             if (isApplyingEditorContent) return;
             editorTextCache = monacoEditor.getValue();
-            activeFile.dirty = true;
+            activeFile.content = editorTextCache;
+            activeFile.revision += 1;
+            markActiveFileDirty();
             triggerAutoSave();
           });
           monacoEditor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => saveCurrentFile());
@@ -373,7 +574,9 @@ document.addEventListener('DOMContentLoaded', () => {
         onUpdate: (code) => {
           if (isApplyingEditorContent) return;
           editorTextCache = code;
-          activeFile.dirty = true;
+          activeFile.content = editorTextCache;
+          activeFile.revision += 1;
+          markActiveFileDirty();
           triggerAutoSave();
         }
       });
@@ -406,6 +609,7 @@ document.addEventListener('DOMContentLoaded', () => {
     activeFile.name = name || activeFile.name;
     activeFile.ext = extOf(activeFile.name);
     editorTextCache = content || '';
+    activeFile.content = editorTextCache;
     if (monacoEditor && isMonacoReady) {
       isApplyingEditorContent = true;
       monacoEditor.setValue(editorTextCache);
@@ -418,7 +622,12 @@ document.addEventListener('DOMContentLoaded', () => {
       fallbackEditor.setValue(editorTextCache);
       isApplyingEditorContent = false;
     }
-    if (activeFileNameEl) activeFileNameEl.textContent = activeFile.name;
+  }
+
+  function markActiveFileDirty() {
+    if (activeFile.dirty) return;
+    activeFile.dirty = true;
+    renderFileTabs();
   }
 
   function getEditorContent() {
@@ -575,9 +784,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function newBlankFile() {
-    setActiveDocument(null, null, 'untitled.py');
-    setEditorContent('', 'untitled.py');
-    focusEditor();
+    openFileDocument(null, null, 'untitled.py', null, '');
     showStatus('New blank file (unsaved)');
   }
 
@@ -602,7 +809,7 @@ document.addEventListener('DOMContentLoaded', () => {
           throw new Error((result && result.message) || 'File creation failed.');
         }
         insertCreatedTreeNode({ path: rel, absolutePath: result.path, isDir: false });
-        setActiveDocument(result.path, null, name);
+        openFileDocument(result.path, null, name, null, '');
       } else if (currentRootHandle) {
         const destHandle = destinationHandleFor(targetRel);
         if (!destHandle || typeof destHandle.getFileHandle !== 'function') {
@@ -610,12 +817,10 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         const fileHandle = await destHandle.getFileHandle(name, { create: true });
         insertCreatedTreeNode({ path: rel, isDir: false, fileHandle, parentHandle: destHandle });
-        setActiveDocument(null, fileHandle, name, destHandle);
+        openFileDocument(null, fileHandle, name, destHandle, '');
       } else {
         throw new Error('File creation is unavailable for this project.');
       }
-      setEditorContent('', name);
-      focusEditor();
       showStatus('File created: ' + rel, 'success');
     } catch (err) {
       showStatus('File creation failed: ' + err.message, 'error');
@@ -631,9 +836,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const result = await api.write_file(path, '');
         if (!result || result.status !== 'success') throw new Error((result && result.message) || 'File creation failed.');
         const name = path.split(/[\\/]/).pop();
-        setActiveDocument(path, null, name);
-        setEditorContent('', name);
-        focusEditor();
+        openFileDocument(path, null, name, null, '');
         showStatus('File created: ' + path, 'success');
         return;
       }
@@ -642,9 +845,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const writable = await fileHandle.createWritable();
         await writable.write('');
         await writable.close();
-        setActiveDocument(null, fileHandle, fileHandle.name);
-        setEditorContent('', fileHandle.name);
-        focusEditor();
+        openFileDocument(null, fileHandle, fileHandle.name, null, '');
         showStatus('File created: ' + fileHandle.name, 'success');
         return;
       }
@@ -655,9 +856,20 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
-  function freshWindow() {
-    setActiveDocument(null, null, 'No file open');
+  async function freshWindow() {
+    const documentIds = openDocuments.map(documentState => documentState.id);
+    for (const documentId of documentIds) {
+      await closeFileTab(documentId);
+      if (openDocuments.some(documentState => documentState.id === documentId)) return;
+    }
+    if (autoSaveTimeout) clearTimeout(autoSaveTimeout);
+    autoSaveTimeout = null;
+    activeFile = {
+      id: null, path: null, handle: null, handleParent: null,
+      name: 'No file open', ext: 'txt', dirty: false, deleted: false, content: '', viewState: null,
+    };
     setEditorContent('', 'No file open');
+    renderFileTabs();
     currentRootDir = null;
     currentRootPath = null;
     currentRootHandle = null;
@@ -676,8 +888,7 @@ document.addEventListener('DOMContentLoaded', () => {
       try {
         const result = await window.pywebview.api.open_file_dialog();
         if (!result) return;
-        setActiveDocument(result.path, null, result.name);
-        setEditorContent(result.content, result.name);
+        openFileDocument(result.path, null, result.name, null, result.content);
         showStatus('Opened: ' + result.path);
       } catch (err) { showStatus('Could not open file: ' + err, 'error'); }
       return;
@@ -687,8 +898,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const [handle] = await window.showOpenFilePicker({ multiple: false });
         if (!handle) return;
         const file = await handle.getFile();
-        setActiveDocument(null, handle, file.name);
-        setEditorContent(await file.text(), file.name);
+        openFileDocument(null, handle, file.name, null, await file.text());
         showStatus('Opened: ' + file.name);
         return;
       } catch (err) {
@@ -917,8 +1127,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const reader = new FileReader();
       reader.onload = (ev) => {
 
-        setActiveDocument(file.path ? normalizePath(file.path) : null, null, file.name);
-        setEditorContent(ev.target.result, file.name);
+        openFileDocument(file.path ? normalizePath(file.path) : null, null, file.name, null, ev.target.result);
         showStatus(activeFile.path ? ('Opened: ' + activeFile.path) : ('Opened: ' + file.name + ' (unsaved — Save As to write to disk)'));
       };
       reader.readAsText(file);
@@ -926,15 +1135,17 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  async function saveCurrentFile(isAutoSave = false) {
-    const content = getEditorContent();
+  async function saveCurrentFile(isAutoSave = false, documentState = activeFile) {
+    const content = documentState === activeFile ? getEditorContent() : documentState.content;
+    const savedRevision = documentState.revision || 0;
 
-    if (activeFile.path && window.pywebview && window.pywebview.api && window.pywebview.api.write_file) {
+    if (documentState.path && window.pywebview && window.pywebview.api && window.pywebview.api.write_file) {
       try {
-        const result = await window.pywebview.api.write_file(activeFile.path, content);
+        const result = await window.pywebview.api.write_file(documentState.path, content);
         if (result.status !== 'success') throw new Error(result.message || 'Save failed.');
-        activeFile.dirty = false;
-        clearActiveFileDeleted();
+        if ((documentState.revision || 0) === savedRevision) documentState.dirty = false;
+        if (documentState === activeFile) clearActiveFileDeleted();
+        renderFileTabs();
         if (!isAutoSave) flashSaveBtn();
         return;
       } catch (err) {
@@ -944,36 +1155,38 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     }
 
-    if (activeFile.handle) {
+    if (documentState.handle) {
       try {
-        const writable = await activeFile.handle.createWritable();
+        const writable = await documentState.handle.createWritable();
         await writable.write(content);
         await writable.close();
-        activeFile.dirty = false;
-        clearActiveFileDeleted();
+        if ((documentState.revision || 0) === savedRevision) documentState.dirty = false;
+        if (documentState === activeFile) clearActiveFileDeleted();
+        renderFileTabs();
         if (!isAutoSave) flashSaveBtn();
         return;
       } catch (err) {
         console.error('Save via handle failed:', err);
-        if (!activeFile.path) {
+        if (!documentState.path) {
           if (!isAutoSave) showStatus('Save failed: ' + err, 'error');
           return;
         }
       }
     }
 
-    if (activeFile.path) {
+    if (documentState.path) {
       try {
         const res = await fetch('/save-file', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ path: activeFile.path, content })
+          body: JSON.stringify({ path: documentState.path, content })
         });
         const data = await handleJsonResponse(res);
         if (data.status === 'success') {
-          if (data.path) activeFile.path = data.path;
-          activeFile.dirty = false;
-          clearActiveFileDeleted();
+          if (data.path) documentState.path = data.path;
+          if ((documentState.revision || 0) === savedRevision) documentState.dirty = false;
+          if (documentState === activeFile) clearActiveFileDeleted();
+          renderFileTabs();
           if (!isAutoSave) flashSaveBtn();
         } else {
           if (isAutoSave) console.error('Autosave failed:', data.message);
@@ -986,7 +1199,7 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
-    if (!isAutoSave) triggerSaveAsFile();
+    if (!isAutoSave && documentState === activeFile) return triggerSaveAsFile();
   }
 
   async function triggerSaveAsFile() {
@@ -1497,8 +1710,7 @@ document.addEventListener('DOMContentLoaded', () => {
   function openTreeFileNode(node, key) {
     if (node.fileHandle) {
       node.fileHandle.getFile().then(file => file.text()).then(content => {
-        setActiveDocument(null, node.fileHandle, key, node.parentHandle);
-        setEditorContent(content, key);
+        openFileDocument(null, node.fileHandle, key, node.parentHandle, content);
         showStatus('Opened: ' + key);
       }).catch(err => showStatus('Could not read file: ' + err, 'error'));
       return;
@@ -1506,8 +1718,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (node.desktopPath && window.pywebview && window.pywebview.api && window.pywebview.api.read_file) {
       window.pywebview.api.read_file(node.desktopPath).then(result => {
         if (result.status !== 'success') throw new Error(result.message || 'Could not read file.');
-        setActiveDocument(node.desktopPath, null, key);
-        setEditorContent(result.content, key);
+        openFileDocument(node.desktopPath, null, key, null, result.content);
         showStatus('Opened: ' + node.desktopPath);
       }).catch(err => showStatus('Could not read file: ' + err, 'error'));
       return;
@@ -1523,8 +1734,7 @@ document.addEventListener('DOMContentLoaded', () => {
         .then(handleJsonResponse)
         .then(data => {
           if (data.status !== 'success') throw new Error(data.message || 'Could not read file.');
-          setActiveDocument(data.path || node.desktopPath, null, key);
-          setEditorContent(data.content, key);
+          openFileDocument(data.path || node.desktopPath, null, key, null, data.content);
           showStatus('Opened: ' + (data.path || node.desktopPath));
         })
         .catch(err => showStatus('Could not read file: ' + err, 'error'));
@@ -1539,8 +1749,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const reader = new FileReader();
     reader.onload = (ev) => {
       const pathVal = node.fileObj ? (node.fileObj.path || node.fileObj.webkitRelativePath) : null;
-      setActiveDocument(pathVal ? normalizePath(pathVal) : null, null, key);
-      setEditorContent(ev.target.result, key);
+      openFileDocument(pathVal ? normalizePath(pathVal) : null, null, key, null, ev.target.result);
       showStatus('Opened: ' + (activeFile.path || key));
     };
     reader.readAsText(node.fileObj);
@@ -2123,10 +2332,8 @@ document.addEventListener('DOMContentLoaded', () => {
   function clearActiveFileDeleted() {
     if (!activeFileDeleted) return;
     activeFileDeleted = false;
-    if (activeFileNameEl) {
-      activeFileNameEl.textContent = activeFile.name;
-      activeFileNameEl.removeAttribute('title');
-    }
+    activeFile.deleted = false;
+    renderFileTabs();
   }
 
   function markActiveFileDeleted(deletedRel, deletedAbs, isDir) {
@@ -2144,12 +2351,10 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if (!affected || activeFileDeleted) return;
     activeFileDeleted = true;
-    activeFile.dirty = true;
+    activeFile.deleted = true;
+    markActiveFileDirty();
     if (autoSaveTimeout) { clearTimeout(autoSaveTimeout); autoSaveTimeout = null; }
-    if (activeFileNameEl) {
-      activeFileNameEl.textContent = activeFile.name + ' (deleted)';
-      activeFileNameEl.title = 'This file was deleted outside the editor. Your work is kept in the editor buffer; Save will recreate it.';
-    }
+    renderFileTabs();
     showStatus(activeFile.name + ' was deleted outside the editor. Unsaved changes are kept in the editor.', 'warn');
   }
 
@@ -2192,8 +2397,8 @@ document.addEventListener('DOMContentLoaded', () => {
     if (wasExactFile) {
       activeFile.name = newRel.split('/').pop();
       activeFile.ext = extOf(activeFile.name);
-      if (activeFileNameEl) activeFileNameEl.textContent = activeFile.name;
     }
+    renderFileTabs();
   }
 
   async function authorizeDesktopTreePath(absolutePath) {
