@@ -1,29 +1,12 @@
-"""
-Native filesystem watching for the Boron Code workspace.
-
-Uses watchdog's platform observer (ReadDirectoryChangesW on Windows,
-FSEvents on macOS, inotify on Linux) instead of polling the directory
-tree. Only one workspace is watched at a time; starting a new workspace
-stops the previous observer, and :meth:`WorkspaceFileWatcher.stop`
-releases it so no file handles or threads are leaked when the workspace
-closes or the process exits.
-
-Events are normalized to workspace-relative POSIX paths, heavy/noisy
-directories are ignored, and rapid bursts are debounced into a single
-batch so bulk operations (``git checkout``, multi-file deletes) do not
-flood subscribers. If watchdog is not installed the watcher degrades
-gracefully: ``available`` is False and no polling fallback is used.
-"""
-
 import os
 import queue
 import threading
 import time
 
-try:  # watchdog is optional at import time so the app still starts.
+try:
     from watchdog.events import FileSystemEventHandler
     from watchdog.observers import Observer
-except Exception:  # pragma: no cover - exercised only without watchdog
+except Exception:
     FileSystemEventHandler = object
     Observer = None
 
@@ -49,7 +32,6 @@ DEFAULT_DEBOUNCE_SECONDS = 0.075
 
 
 def normalize_path(path):
-    """Return *path* with forward slashes and no trailing slash."""
     if path is None:
         return ''
     normalized = str(path).replace('\\', '/')
@@ -66,7 +48,6 @@ def _native_abs(path, root=None):
 
 
 def _path_key(path):
-    """Comparison key: separator- and (on Windows) case-insensitive."""
     normalized = normalize_path(path)
     if os.name == 'nt':
         normalized = normalized.lower()
@@ -74,7 +55,6 @@ def _path_key(path):
 
 
 def _relative_posix(abs_path, root):
-    """POSIX path of *abs_path* relative to *root*, or None if outside."""
     if not root:
         return None
     relative = os.path.relpath(abs_path, root)
@@ -86,7 +66,6 @@ def _relative_posix(abs_path, root):
 
 
 def is_ignored_path(path, root=None):
-    """True if any component of *path* (relative to *root*) is ignored."""
     if root:
         relative = _relative_posix(_native_abs(path, root), _native_abs(root))
         if relative is None:
@@ -99,7 +78,6 @@ def is_ignored_path(path, root=None):
 
 
 class _WatchdogEventHandler(FileSystemEventHandler):
-    """Translate watchdog events into :class:`WorkspaceFileWatcher` calls."""
 
     def __init__(self, watcher, generation):
         super().__init__()
@@ -107,8 +85,6 @@ class _WatchdogEventHandler(FileSystemEventHandler):
         self._generation = generation
 
     def on_any_event(self, event):
-        # Content modifications do not change the tree structure; the
-        # editor's own writes would otherwise echo straight back here.
         if event.event_type == 'modified':
             return
         self._watcher.handle_event(
@@ -121,7 +97,6 @@ class _WatchdogEventHandler(FileSystemEventHandler):
 
 
 class WorkspaceFileWatcher:
-    """Watch one workspace directory and publish debounced event batches."""
 
     def __init__(self, debounce_seconds=DEFAULT_DEBOUNCE_SECONDS):
         self._debounce_seconds = debounce_seconds
@@ -134,7 +109,6 @@ class WorkspaceFileWatcher:
         self._root = None
         self._generation = 0
 
-    # -- introspection -------------------------------------------------
     @property
     def available(self):
         return Observer is not None
@@ -158,7 +132,6 @@ class WorkspaceFileWatcher:
             'root': self.root,
         }
 
-    # -- subscriptions ---------------------------------------------------
     def subscribe(self):
         events_queue = queue.Queue()
         with self._lock:
@@ -169,7 +142,6 @@ class WorkspaceFileWatcher:
         with self._lock:
             self._subscribers.discard(events_queue)
 
-    # -- lifecycle ---------------------------------------------------------
     def start(self, root):
         """Start watching *root*, replacing any previously watched root."""
         root_abs = _native_abs(root)
@@ -216,7 +188,6 @@ class WorkspaceFileWatcher:
         return result
 
     def stop(self):
-        """Stop the observer, cancel any pending batch, and release the root."""
         with self._lifecycle_lock:
             with self._lock:
                 self._generation += 1
@@ -236,7 +207,6 @@ class WorkspaceFileWatcher:
             self._timer = None
         self._pending.clear()
 
-    # -- event ingestion -----------------------------------------------------
     def handle_event(self, event_type, src_path, dest_path=None, is_dir=False, generation=None):
         """Queue one filesystem event. Also used directly by unit tests."""
         kind = str(event_type or '').strip().lower()
@@ -261,8 +231,6 @@ class WorkspaceFileWatcher:
             src_rel = _relative_posix(src_abs, root)
             dest_rel = _relative_posix(dest_abs, root) if dest_abs else None
             if kind == 'renamed':
-                # A rename crossing the workspace boundary is a plain
-                # deletion (out) or creation (in) from the tree's view.
                 if src_rel is not None and dest_rel is None:
                     kind, dest_abs = 'deleted', None
                 elif src_rel is None and dest_rel is not None:
@@ -327,7 +295,7 @@ class WorkspaceFileWatcher:
             key = _path_key(src_abs)
             existing = pending.get(key)
             if existing is not None and existing['type'] != 'deleted':
-                return  # already created/renamed-to in this window
+                return
             pending[key] = self._make_event_locked(
                 'created', src_abs, None, is_dir, raw_src
             )
@@ -337,10 +305,9 @@ class WorkspaceFileWatcher:
             key = _path_key(src_abs)
             existing = pending.get(key)
             if existing is not None and existing['type'] == 'created':
-                del pending[key]  # created and deleted inside one window
+                del pending[key]
                 return
             if existing is not None and existing['type'] == 'renamed':
-                # Renamed in, then deleted: the original path is gone.
                 old_abs = existing.get('_oldAbsPath')
                 del pending[key]
                 if old_abs and _path_key(old_abs) != key:
@@ -353,14 +320,12 @@ class WorkspaceFileWatcher:
             )
             return
 
-        # renamed (src_abs -> dest_abs)
+
         if not dest_abs:
             return
         src_key = _path_key(src_abs)
         dest_key = _path_key(dest_abs)
         if src_key == dest_key:
-            # Case-only rename (Windows): keep one explicit renamed event
-            # so clients can update the displayed name/path casing.
             existing = pending.get(dest_key)
             if existing is not None and existing['type'] == 'renamed':
                 existing.update(self._make_event_locked(
@@ -387,7 +352,7 @@ class WorkspaceFileWatcher:
             old_abs = existing_src.get('_oldAbsPath')
             del pending[src_key]
             if old_abs and _path_key(old_abs) == dest_key:
-                return  # renamed away and back inside one window
+                return
             pending[dest_key] = self._make_event_locked(
                 'renamed', dest_abs, old_abs, is_dir, raw_dest
             )
@@ -396,13 +361,7 @@ class WorkspaceFileWatcher:
             'renamed', dest_abs, src_abs, is_dir, raw_dest
         )
 
-    # -- publishing ------------------------------------------------------------
     def _expand_created_directory(self, event, batch_by_key):
-        """Synthesize created events for a directory moved/copied in whole.
-
-        Only the affected directory is scanned (ignored subtrees pruned);
-        this is not a tree poll and never runs on a timer.
-        """
         root = self.root
         abs_path = event.get('_absPath') or event.get('absolutePath')
         if not root or not abs_path or not os.path.isdir(abs_path):

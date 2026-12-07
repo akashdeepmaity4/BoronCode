@@ -25,13 +25,20 @@ try:
 except ImportError:  # run directly as `python app/app.py`
     from file_watcher import WorkspaceFileWatcher
 
-app = Flask(__name__, template_folder='../templates', static_folder='../static')
+if getattr(sys, 'frozen', False):
+    RESOURCE_ROOT = os.path.abspath(getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__))))
+    WORKSPACE_ROOT = os.path.dirname(os.path.abspath(sys.executable))
+else:
+    RESOURCE_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+    WORKSPACE_ROOT = RESOURCE_ROOT
 
-WORKSPACE_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+app = Flask(
+    __name__,
+    template_folder=os.path.join(RESOURCE_ROOT, 'templates'),
+    static_folder=os.path.join(RESOURCE_ROOT, 'static'),
+)
 
-# Single native watcher for the currently open workspace. Replaced (old
-# observer stopped) when POST /watch-workspace switches roots, stopped on
-# /unwatch-workspace, and released at interpreter exit via atexit.
+
 workspace_watcher = WorkspaceFileWatcher()
 atexit.register(workspace_watcher.stop)
 
@@ -248,6 +255,46 @@ def create_folder():
         os.makedirs(new_dir, exist_ok=False)
         return jsonify({'status': 'success', 'message': 'Folder created successfully.', 'path': new_dir})
     except Exception as e:
+        return jsonify({'status': 'error', 'message': str(e)}), 500
+
+
+@app.route('/move-path', methods=['POST'])
+def move_path():
+    """Move a file or folder inside the workspace (drag-and-drop handler)."""
+    data = request.get_json(silent=True) or {}
+    source_raw = (data.get('source') or data.get('sourcePath') or data.get('oldPath') or '').strip()
+    destination_raw = (
+        data.get('destination') or data.get('destinationPath') or data.get('targetPath') or ''
+    ).strip()
+
+    if not source_raw or not destination_raw:
+        return jsonify({'status': 'error', 'message': 'Source and destination are required.'}), 400
+    if is_git_restricted(source_raw) or is_git_restricted(destination_raw):
+        return jsonify({'status': 'error', 'message': 'Accessing .git files is restricted.'}), 403
+
+    source = resolve_workspace_path(source_raw)
+    destination = resolve_workspace_path(destination_raw)
+    if not source or not destination:
+        return jsonify({'status': 'error', 'message': 'Invalid or out-of-workspace path.'}), 400
+    if not os.path.exists(source):
+        return jsonify({'status': 'error', 'message': 'Source was not found.'}), 404
+
+    source_key = os.path.normcase(os.path.abspath(source))
+    destination_key = os.path.normcase(os.path.abspath(destination))
+    if source_key == destination_key:
+        return jsonify({'status': 'success', 'source': source, 'destination': destination})
+    if os.path.isdir(source) and destination_key.startswith(source_key + os.sep):
+        return jsonify({'status': 'error', 'message': 'A folder cannot be moved inside itself.'}), 400
+    if os.path.exists(destination):
+        return jsonify({'status': 'error', 'message': 'An item already exists at the destination.'}), 409
+
+    destination_parent = os.path.dirname(destination)
+    try:
+        if destination_parent and not os.path.isdir(destination_parent):
+            os.makedirs(destination_parent, exist_ok=True)
+        shutil.move(source, destination)
+        return jsonify({'status': 'success', 'source': source, 'destination': destination})
+    except OSError as e:
         return jsonify({'status': 'error', 'message': str(e)}), 500
 
 
@@ -491,7 +538,7 @@ C_COMPILER_PATHS = (
     'usr/bin/tcc',
     'usr/local/bin/tcc',
 )
-TINYCC_EXECUTABLE = os.path.join(WORKSPACE_ROOT, 'static', 'vendor', 'TinyCC', 'tcc.exe')
+TINYCC_EXECUTABLE = os.path.join(RESOURCE_ROOT, 'static', 'vendor', 'TinyCC', 'tcc.exe')
 TINYCC_WARNING = (
     'No C compiler found on drive. Using bundled TinyCC compiler (tcc.exe); '
     'install GCC or Clang for full C support.'

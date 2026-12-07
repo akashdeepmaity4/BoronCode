@@ -1,4 +1,5 @@
 import os
+import shutil
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -47,6 +48,18 @@ class DesktopFileApi:
         with self._lock:
             return normalized in self._authorized_files
 
+    def _is_under_authorized_root(self, path):
+        normalized = self._normalize(path)
+        with self._lock:
+            roots = list(self._authorized_roots)
+        for root in roots:
+            try:
+                if os.path.commonpath((normalized, root)) == root:
+                    return True
+            except ValueError:
+                continue
+        return False
+
     def authorize_path(self, path):
         """Authorize a file created/renamed externally inside an opened folder.
 
@@ -79,11 +92,8 @@ class DesktopFileApi:
         with open(path, 'r', encoding='utf-8') as source:
             return {'path': path, 'name': os.path.basename(path), 'content': source.read()}
 
-    def open_folder_dialog(self):
-        selected = webview.windows[0].create_file_dialog(webview.FileDialog.FOLDER)
-        if not selected:
-            return None
-        root = os.path.abspath(selected[0])
+    def _folder_tree(self, root):
+        """Build the tree payload for an opened/created project root."""
         with self._lock:
             self._authorized_roots.add(self._normalize(root))
         tree = {}
@@ -96,9 +106,55 @@ class DesktopFileApi:
                     node = node.setdefault(part, {})
             for name in sorted(files):
                 path = os.path.join(current, name)
-                authorized = self._authorize(path)
-                node[name] = {'__desktop_path__': authorized}
+                node[name] = {'__desktop_path__': self._authorize(path)}
         return {'name': os.path.basename(root), 'path': root, 'tree': tree}
+
+    def open_folder_dialog(self):
+        selected = webview.windows[0].create_file_dialog(webview.FileDialog.FOLDER)
+        if not selected:
+            return None
+        return self._folder_tree(os.path.abspath(selected[0]))
+
+    def create_folder(self, parent, name):
+        """Create a folder inside an opened folder (New Folder button)."""
+        if not isinstance(parent, str) or not isinstance(name, str) or not parent or not name:
+            return {'status': 'error', 'message': 'Parent and folder name are required.'}
+        if name in ('.', '..') or '/' in name or '\\' in name or '.git' in name.lower():
+            return {'status': 'error', 'message': 'Invalid folder name.'}
+        parent_path = self._normalize(parent)
+        if not self._is_under_authorized_root(parent_path):
+            return {'status': 'error', 'message': 'Parent folder is outside the opened folder.'}
+        target = os.path.join(parent_path, name)
+        if os.path.exists(target):
+            return {'status': 'error', 'message': 'A folder with that name already exists.'}
+        try:
+            os.makedirs(target, exist_ok=False)
+        except OSError as error:
+            return {'status': 'error', 'message': str(error)}
+        self._authorize(target)
+        result = self._folder_tree(target)
+        result['status'] = 'success'
+        return result
+
+    def create_file(self, parent, name):
+        """Create an empty file inside an opened project folder."""
+        if not isinstance(parent, str) or not isinstance(name, str) or not parent or not name:
+            return {'status': 'error', 'message': 'Parent and file name are required.'}
+        if name in ('.', '..') or '/' in name or '\\' in name or '.git' in name.lower():
+            return {'status': 'error', 'message': 'Invalid file name.'}
+        parent_path = self._normalize(parent)
+        if not self._is_under_authorized_root(parent_path) or not os.path.isdir(parent_path):
+            return {'status': 'error', 'message': 'Parent folder is outside the opened folder.'}
+        target = os.path.join(parent_path, name)
+        try:
+            with open(target, 'x', encoding='utf-8', newline=''):
+                pass
+        except FileExistsError:
+            return {'status': 'error', 'message': 'An item with that name already exists.'}
+        except OSError as error:
+            return {'status': 'error', 'message': str(error)}
+        self._authorize(target)
+        return {'status': 'success', 'path': target}
 
     def save_file_dialog(self, suggested_name='untitled.txt'):
         selected = webview.windows[0].create_file_dialog(
@@ -138,6 +194,34 @@ class DesktopFileApi:
             with open(path, 'r', encoding='utf-8') as source:
                 return {'status': 'success', 'content': source.read()}
         except (OSError, UnicodeError) as error:
+            return {'status': 'error', 'message': str(error)}
+
+    def move_path(self, source, destination):
+        """Move an authorized file/folder into an opened folder (drag-and-drop)."""
+        if not isinstance(source, str) or not isinstance(destination, str) or not source or not destination:
+            return {'status': 'error', 'message': 'Source and destination are required.'}
+        source_path = self._normalize(source)
+        destination_path = self._normalize(destination)
+        if not self._is_authorized(source_path) and not self._is_under_authorized_root(source_path):
+            return {'status': 'error', 'message': 'Source was not selected by the user.'}
+        if not self._is_authorized(destination_path) and not self._is_under_authorized_root(destination_path):
+            return {'status': 'error', 'message': 'Destination is outside the opened folder.'}
+        if source_path == destination_path:
+            return {'status': 'success', 'source': source_path, 'destination': destination_path}
+        if not os.path.exists(source_path):
+            return {'status': 'error', 'message': 'Source was not found.'}
+        if os.path.isdir(source_path) and destination_path.startswith(source_path + os.sep):
+            return {'status': 'error', 'message': 'A folder cannot be moved inside itself.'}
+        if os.path.exists(destination_path):
+            return {'status': 'error', 'message': 'An item already exists at the destination.'}
+        destination_parent = os.path.dirname(destination_path)
+        if destination_parent and not os.path.isdir(destination_parent):
+            return {'status': 'error', 'message': 'Destination folder was not found.'}
+        try:
+            shutil.move(source_path, destination_path)
+            self._authorize(destination_path)
+            return {'status': 'success', 'source': source_path, 'destination': destination_path}
+        except OSError as error:
             return {'status': 'error', 'message': str(error)}
 
 if __name__ == "__main__":
