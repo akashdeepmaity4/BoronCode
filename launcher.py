@@ -16,7 +16,7 @@ import threading
 import webview
 
 try:
-    from app.app import app
+    from app.app import app, move_to_system_trash
 
     print("Successfully imported app and DesktopApi from app.app")
 except ImportError as e:
@@ -92,10 +92,11 @@ class DesktopFileApi:
         with open(path, 'r', encoding='utf-8') as source:
             return {'path': path, 'name': os.path.basename(path), 'content': source.read()}
 
-    def _folder_tree(self, root):
+    def _folder_tree(self, root, authorize_root=True):
         """Build the tree payload for an opened/created project root."""
-        with self._lock:
-            self._authorized_roots.add(self._normalize(root))
+        if authorize_root:
+            with self._lock:
+                self._authorized_roots.add(self._normalize(root))
         tree = {}
         for current, dirs, files in os.walk(root):
             dirs[:] = sorted(name for name in dirs if name != '.git')
@@ -132,7 +133,7 @@ class DesktopFileApi:
         except OSError as error:
             return {'status': 'error', 'message': str(error)}
         self._authorize(target)
-        result = self._folder_tree(target)
+        result = self._folder_tree(target, authorize_root=False)
         result['status'] = 'success'
         return result
 
@@ -170,6 +171,8 @@ class DesktopFileApi:
         if not isinstance(content, str):
             return {'status': 'error', 'message': 'File content must be text.'}
         try:
+            if self._is_under_authorized_root(path):
+                os.makedirs(os.path.dirname(self._normalize(path)), exist_ok=True)
             with open(path, 'w', encoding='utf-8', newline='') as target:
                 target.write(content)
             return {'status': 'success', 'path': path}
@@ -187,6 +190,26 @@ class DesktopFileApi:
         except OSError as error:
             return {'status': 'error', 'message': str(error)}
 
+    def delete_path(self, path):
+        """Move a project file or folder to the operating system trash."""
+        if not isinstance(path, str) or not path:
+            return {'status': 'error', 'message': 'A path is required.'}
+        normalized = self._normalize(path)
+        parts = [part.lower() for part in normalized.replace('\\', '/').split('/')]
+        if '.git' in parts:
+            return {'status': 'error', 'message': 'Deleting .git paths is restricted.'}
+        with self._lock:
+            roots = set(self._authorized_roots)
+        if normalized in roots or not self._is_under_authorized_root(normalized):
+            return {'status': 'error', 'message': 'Path is outside the opened project.'}
+        if not os.path.lexists(normalized):
+            return {'status': 'error', 'message': 'Path was not found.'}
+        try:
+            move_to_system_trash(normalized)
+            return {'status': 'success', 'path': normalized}
+        except Exception as error:
+            return {'status': 'error', 'message': str(error)}
+
     def read_file(self, path):
         if not isinstance(path, str) or not self._is_authorized(path):
             return {'status': 'error', 'message': 'File was not selected by the user.'}
@@ -200,13 +223,15 @@ class DesktopFileApi:
         """Move an authorized file/folder into an opened folder (drag-and-drop)."""
         if not isinstance(source, str) or not isinstance(destination, str) or not source or not destination:
             return {'status': 'error', 'message': 'Source and destination are required.'}
-        source_path = self._normalize(source)
-        destination_path = self._normalize(destination)
-        if not self._is_authorized(source_path) and not self._is_under_authorized_root(source_path):
+        source_path = os.path.abspath(source)
+        destination_path = os.path.abspath(destination)
+        source_key = self._normalize(source_path)
+        destination_key = self._normalize(destination_path)
+        if not self._is_authorized(source_key) and not self._is_under_authorized_root(source_key):
             return {'status': 'error', 'message': 'Source was not selected by the user.'}
-        if not self._is_authorized(destination_path) and not self._is_under_authorized_root(destination_path):
+        if not self._is_authorized(destination_key) and not self._is_under_authorized_root(destination_key):
             return {'status': 'error', 'message': 'Destination is outside the opened folder.'}
-        if source_path == destination_path:
+        if source_key == destination_key:
             return {'status': 'success', 'source': source_path, 'destination': destination_path}
         if not os.path.exists(source_path):
             return {'status': 'error', 'message': 'Source was not found.'}
@@ -219,7 +244,17 @@ class DesktopFileApi:
             return {'status': 'error', 'message': 'Destination folder was not found.'}
         try:
             shutil.move(source_path, destination_path)
-            self._authorize(destination_path)
+            with self._lock:
+                updated_files = set()
+                for item in self._authorized_files:
+                    if item == source_key or item.startswith(source_key.rstrip(os.sep) + os.sep):
+                        suffix = item[len(source_key):].lstrip(os.sep)
+                        updated_files.add(os.path.join(destination_key, suffix) if suffix else destination_key)
+                    else:
+                        updated_files.add(item)
+                self._authorized_files = updated_files
+                if os.path.isfile(destination_path):
+                    self._authorized_files.add(destination_key)
             return {'status': 'success', 'source': source_path, 'destination': destination_path}
         except OSError as error:
             return {'status': 'error', 'message': str(error)}

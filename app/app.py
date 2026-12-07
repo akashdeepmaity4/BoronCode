@@ -39,6 +39,36 @@ app = Flask(
 )
 
 
+def move_to_system_trash(path):
+    """Move a path to the OS trash without a second confirmation dialog."""
+    if os.name == 'nt':
+        import ctypes
+
+        class SHFILEOPSTRUCTW(ctypes.Structure):
+            _fields_ = [
+                ('hwnd', ctypes.c_void_p),
+                ('wFunc', ctypes.c_uint),
+                ('pFrom', ctypes.c_wchar_p),
+                ('pTo', ctypes.c_wchar_p),
+                ('fFlags', ctypes.c_ushort),
+                ('fAnyOperationsAborted', ctypes.c_int),
+                ('hNameMappings', ctypes.c_void_p),
+                ('lpszProgressTitle', ctypes.c_wchar_p),
+            ]
+
+        operation = SHFILEOPSTRUCTW()
+        operation.wFunc = 3
+        operation.pFrom = os.path.abspath(path) + '\0\0'
+        operation.fFlags = 0x0040 | 0x0010 | 0x0004 | 0x0400
+        result = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(operation))
+        if result or operation.fAnyOperationsAborted:
+            raise OSError(result or 'Recycle Bin operation was cancelled.')
+        return
+
+    from send2trash import send2trash
+    send2trash(path)
+
+
 workspace_watcher = WorkspaceFileWatcher()
 atexit.register(workspace_watcher.stop)
 
@@ -219,6 +249,26 @@ def delete_file():
         return jsonify({'status': 'success', 'message': 'File deleted successfully.'})
     except OSError as e:
         return jsonify({'status': 'error', 'message': str(e)}), 500
+
+
+@app.route('/delete-path', methods=['POST'])
+def delete_path():
+    data = request.get_json(silent=True) or {}
+    path_raw = data.get('path', '')
+    if not isinstance(path_raw, str) or not path_raw:
+        return jsonify({'status': 'error', 'message': 'Invalid path.'}), 400
+    if is_git_restricted(path_raw):
+        return jsonify({'status': 'error', 'message': 'Deleting .git paths is restricted.'}), 403
+    path = resolve_workspace_path(path_raw)
+    if not path or os.path.normcase(path) == os.path.normcase(WORKSPACE_ROOT):
+        return jsonify({'status': 'error', 'message': 'Invalid or restricted path.'}), 400
+    if not os.path.lexists(path):
+        return jsonify({'status': 'error', 'message': 'Path was not found.'}), 404
+    try:
+        move_to_system_trash(path)
+        return jsonify({'status': 'success', 'path': path})
+    except Exception as error:
+        return jsonify({'status': 'error', 'message': str(error)}), 500
 
 
 @app.route('/create-folder', methods=['POST'])

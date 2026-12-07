@@ -26,6 +26,7 @@ document.addEventListener('DOMContentLoaded', () => {
   let autoSaveTimeout = null;
   let currentRootDir = null;
   let currentRootPath = null;
+  let currentTreeProvider = 'none';
   let ctrlKPending = false;
 
   // Retained file-tree state for surgical watcher updates. The tree is
@@ -35,6 +36,7 @@ document.addEventListener('DOMContentLoaded', () => {
   let currentTreeRootName = '';
   let treeRootContainerEl = null;
   let selectedFolderRel = null;
+  let selectedTreeRel = null;
   let treePathIndex = new Map(); // pathCompareKey(relPath) -> tree entry
   let currentRootHandle = null;
   let activeFileDeleted = false;
@@ -61,6 +63,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const filePicker = el('filePicker');
   const folderPicker = el('folderPicker');
   const treeView = el('treeView');
+  const explorerContextMenu = el('explorerContextMenu');
 
   const fileMenuBtn = el('file-menu-btn');
   const fileDropdown = el('file-dropdown');
@@ -190,7 +193,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
-  function switchToFileDocument(documentState) {
+  function switchToFileDocument(documentState, shouldFocus = true) {
     if (!documentState || documentState === activeFile) return;
     persistActiveEditorState();
     flushPendingAutoSave();
@@ -199,16 +202,16 @@ document.addEventListener('DOMContentLoaded', () => {
     setEditorContent(documentState.content, documentState.name);
     restoreDocumentViewState(documentState);
     renderFileTabs();
-    focusEditor();
+    if (shouldFocus) focusEditor();
   }
 
-  function openFileDocument(path, handle, label, parentHandle, content) {
+  function openFileDocument(path, handle, label, parentHandle, content, shouldFocus = true) {
     const existing = openDocuments.find((documentState) => {
       if (path && documentState.path) return pathCompareKey(path) === pathCompareKey(documentState.path);
       return Boolean(handle && documentState.handle === handle);
     });
     if (existing) {
-      switchToFileDocument(existing);
+      switchToFileDocument(existing, shouldFocus);
       return existing;
     }
     persistActiveEditorState();
@@ -231,7 +234,7 @@ document.addEventListener('DOMContentLoaded', () => {
     activeFileDeleted = false;
     setEditorContent(documentState.content, documentState.name);
     renderFileTabs();
-    focusEditor();
+    if (shouldFocus) focusEditor();
     return documentState;
   }
 
@@ -680,7 +683,225 @@ document.addEventListener('DOMContentLoaded', () => {
     if (entry && entry.buttonEl) entry.buttonEl.classList.add('selected-folder');
   }
 
+  function updateExplorerSelection() {
+    if (!treeView) return;
+    treeView.querySelectorAll('.tree-file.selected-item, .tree-folder.selected-item').forEach(node => {
+      node.classList.remove('selected-item');
+    });
+    if (!selectedTreeRel) return;
+    const entry = treePathIndex.get(pathCompareKey(selectedTreeRel));
+    if (entry && entry.buttonEl) entry.buttonEl.classList.add('selected-item');
+  }
+
+  function closeExplorerContextMenu() {
+    if (explorerContextMenu) explorerContextMenu.classList.add('hidden');
+  }
+
+  function showExplorerContextMenu(entry, event) {
+    if (!explorerContextMenu || !entry) return;
+    selectedTreeRel = entry.relPath;
+    selectedFolderRel = entry.isDir ? entry.relPath : null;
+    updateFolderSelection();
+    updateExplorerSelection();
+    if (entry.buttonEl) entry.buttonEl.focus();
+    explorerContextMenu.classList.remove('hidden');
+    const bounds = explorerContextMenu.getBoundingClientRect();
+    explorerContextMenu.style.left = Math.max(4, Math.min(event.clientX, window.innerWidth - bounds.width - 4)) + 'px';
+    explorerContextMenu.style.top = Math.max(4, Math.min(event.clientY, window.innerHeight - bounds.height - 4)) + 'px';
+  }
+
+  function beginInlineRename(entry) {
+    if (!entry || !entry.buttonEl) return;
+    closeExplorerContextMenu();
+    const button = entry.buttonEl;
+    const label = button.querySelector('.tree-label');
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'tree-rename-input';
+    input.value = entry.name;
+    input.setAttribute('aria-label', 'Rename ' + entry.name);
+    input.style.width = Math.max(100, Math.min(260, entry.name.length * 8 + 24)) + 'px';
+    if (label) label.style.display = 'none';
+    button.appendChild(input);
+    input.focus();
+    input.select();
+
+    let finishing = false;
+    const finish = async (commit) => {
+      if (finishing) return;
+      if (!commit) {
+        finishing = true;
+        input.remove();
+        if (label) label.style.display = '';
+        button.focus();
+        return;
+      }
+      const name = input.value.trim();
+      if (!name || name.toLowerCase() === entry.name.toLowerCase()) {
+        finishing = true;
+        input.remove();
+        if (label) label.style.display = '';
+        button.focus();
+        return;
+      }
+      finishing = true;
+      const success = await renameTreeEntry(entry, name);
+      if (success) {
+        input.remove();
+        if (label) label.style.display = '';
+        button.focus();
+      } else {
+        finishing = false;
+        input.focus();
+        input.select();
+      }
+    };
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        event.stopPropagation();
+        finish(true);
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        finish(false);
+      }
+    });
+    input.addEventListener('click', event => event.stopPropagation());
+    input.addEventListener('mousedown', event => event.stopPropagation());
+    input.addEventListener('blur', () => finish(true));
+  }
+
+  async function renameTreeEntry(entry, newName) {
+    if (!entry || !newName || /[\\/]/.test(newName) || newName === '.' || newName === '..'
+      || newName.toLowerCase() === '.git') {
+      showStatus('The new name is invalid.', 'error');
+      return false;
+    }
+    const newRel = entry.parentRel ? entry.parentRel + '/' + newName : newName;
+    const collision = Array.from(treePathIndex.values()).find(candidate =>
+      candidate !== entry && candidate.parentRel === entry.parentRel
+      && candidate.name.toLowerCase() === newName.toLowerCase());
+    if (collision) {
+      showStatus('An item with that name already exists.', 'error');
+      return false;
+    }
+    const oldRel = entry.relPath;
+    const oldAbs = entry.node && entry.node.desktopPath
+      ? entry.node.desktopPath : absoluteForRel(oldRel);
+    const newAbs = currentRootPath ? absoluteForRel(newRel) : null;
+    const api = window.pywebview && window.pywebview.api;
+    try {
+      if (api && typeof api.move_path === 'function' && oldAbs && newAbs) {
+        const result = await api.move_path(oldAbs, newAbs);
+        if (!result || result.status !== 'success') throw new Error((result && result.message) || 'Rename failed.');
+        applyRenamedTreeNode({
+          path: newRel, oldPath: oldRel, oldAbsolutePath: oldAbs,
+          absolutePath: result.destination || newAbs, isDir: entry.isDir,
+        });
+      } else if (entry.node && entry.node.handle) {
+        const destinationHandle = destinationHandleFor(entry.parentRel);
+        if (!destinationHandle || typeof entry.node.handle.move !== 'function') {
+          throw new Error('Rename is unavailable for this folder provider.');
+        }
+        await entry.node.handle.move(destinationHandle, newName);
+        entry.node.parentHandle = destinationHandle;
+        applyRenamedTreeNode({ path: newRel, oldPath: oldRel, isDir: entry.isDir });
+      } else if (currentTreeProvider === 'server') {
+        const response = await fetch('/move-path', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ source: oldRel, destination: newRel }),
+        });
+        const result = await handleJsonResponse(response);
+        if (!result || result.status !== 'success') throw new Error((result && result.message) || 'Rename failed.');
+        applyRenamedTreeNode({ path: newRel, oldPath: oldRel, isDir: entry.isDir });
+      } else {
+        throw new Error('Rename is unavailable for this project.');
+      }
+      showStatus('Renamed to ' + newName, 'success');
+      return true;
+    } catch (err) {
+      showStatus('Rename failed: ' + err.message, 'error');
+      return false;
+    }
+  }
+
+  function documentPathRelativeToProject(documentState) {
+    if (!documentState.path) return null;
+    const path = cleanRelPath(documentState.path);
+    const root = cleanRelPath(currentRootPath || currentRootDir || '');
+    if (root && pathCompareKey(path).startsWith(pathCompareKey(root) + '/')) {
+      return path.slice(root.length + 1);
+    }
+    if (/^[A-Za-z]:\//.test(path) || path.startsWith('/')) return null;
+    return path;
+  }
+
+  function markDocumentsDeleted(relPath, absolutePath) {
+    const affectedTreeNodes = [];
+    treePathIndex.forEach(entry => {
+      if (entry.relPath === relPath || entry.relPath.startsWith(relPath + '/')) affectedTreeNodes.push(entry.node);
+    });
+    openDocuments.forEach(documentState => {
+      const documentRel = documentPathRelativeToProject(documentState);
+      const byPath = (documentRel && (pathCompareKey(documentRel) === pathCompareKey(relPath)
+        || pathCompareKey(documentRel).startsWith(pathCompareKey(relPath) + '/')))
+        || (absolutePath && documentState.path && (pathCompareKey(documentState.path) === pathCompareKey(absolutePath)
+          || pathCompareKey(documentState.path).startsWith(pathCompareKey(absolutePath) + '/')));
+      const byHandle = documentState.handle && affectedTreeNodes.some(node =>
+        node && (node.fileHandle === documentState.handle || node.handle === documentState.handle));
+      if (byPath || byHandle) {
+        documentState.deleted = true;
+        documentState.dirty = true;
+        if (documentState === activeFile) activeFileDeleted = true;
+      }
+    });
+    renderFileTabs();
+  }
+
+  async function deleteTreeEntry(entry) {
+    if (!entry) return;
+    const relPath = entry.relPath;
+    const absolutePath = entry.node && entry.node.desktopPath
+      ? entry.node.desktopPath : absoluteForRel(relPath);
+    const api = window.pywebview && window.pywebview.api;
+    const canMoveToTrash = Boolean((api && typeof api.delete_path === 'function' && absolutePath)
+      || currentTreeProvider === 'server');
+    if (!canMoveToTrash) {
+      showStatus('Moving items from this browser-picked folder to the OS Recycle Bin/Trash is unavailable.', 'warn');
+      return;
+    }
+    const description = entry.isDir ? 'the folder and all of its contents' : 'the file';
+    if (!window.confirm(`Move ${description} "${entry.name}" to the Recycle Bin/Trash?`)) return;
+    try {
+      if (api && typeof api.delete_path === 'function' && absolutePath) {
+        const result = await api.delete_path(absolutePath);
+        if (!result || result.status !== 'success') throw new Error((result && result.message) || 'Delete failed.');
+      } else if (currentTreeProvider === 'server') {
+        const response = await fetch('/delete-path', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: relPath }),
+        });
+        const result = await handleJsonResponse(response);
+        if (!result || result.status !== 'success') throw new Error((result && result.message) || 'Delete failed.');
+      } else throw new Error('Delete is unavailable for this folder provider.');
+      markDocumentsDeleted(relPath, absolutePath);
+      removeDeletedTreeNode({ path: relPath, absolutePath, isDir: entry.isDir });
+      showStatus('Moved to Recycle Bin/Trash: ' + entry.name, 'success');
+    } catch (err) {
+      showStatus('Delete failed: ' + err.message, 'error');
+    }
+  }
+
   function retargetSelectedFolder(oldRel, newRel) {
+    if (selectedTreeRel) {
+      if (pathCompareKey(selectedTreeRel) === pathCompareKey(oldRel)) selectedTreeRel = newRel;
+      else if (selectedTreeRel.startsWith(oldRel + '/')) {
+        selectedTreeRel = newRel + selectedTreeRel.slice(oldRel.length);
+      }
+    }
     if (!selectedFolderRel) return;
     if (pathCompareKey(selectedFolderRel) === pathCompareKey(oldRel)) selectedFolderRel = newRel;
     else if (selectedFolderRel.startsWith(oldRel + '/')) {
@@ -723,8 +944,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!destHandle || typeof destHandle.getDirectoryHandle !== 'function') {
           throw new Error('Destination folder is unavailable.');
         }
-        await destHandle.getDirectoryHandle(name, { create: true });
-        insertCreatedTreeNode({ path: rel, isDir: true });
+        const directoryHandle = await destHandle.getDirectoryHandle(name, { create: true });
+        insertCreatedTreeNode({ path: rel, isDir: true, directoryHandle, parentHandle: destHandle });
         showStatus('Folder created: ' + rel, 'success');
         return;
       }
@@ -755,6 +976,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         currentRootDir = created.name || name;
         currentRootPath = created.path || null;
+        currentTreeProvider = 'desktop';
         currentRootHandle = null;
         selectedFolderRel = null;
         renderTree(currentRootDir, buildDesktopTree(created.tree));
@@ -768,6 +990,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const created = await parent.getDirectoryHandle(name, { create: true });
         currentRootDir = created.name;
         currentRootPath = '';
+        currentTreeProvider = 'handle';
         currentRootHandle = created;
         selectedFolderRel = null;
         renderTree(currentRootDir, await buildHandleTree(created));
@@ -872,6 +1095,7 @@ document.addEventListener('DOMContentLoaded', () => {
     renderFileTabs();
     currentRootDir = null;
     currentRootPath = null;
+    currentTreeProvider = 'none';
     currentRootHandle = null;
     currentTreeData = null;
     treeRootContainerEl = null;
@@ -918,6 +1142,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!result) return;
         currentRootDir = result.name;
         currentRootPath = result.path || '';
+        currentTreeProvider = 'desktop';
         renderTree(result.name, buildDesktopTree(result.tree));
         if (currentRootPath) watchWorkspaceAt(currentRootPath);
         else stopWatchingWorkspace();
@@ -929,6 +1154,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const directoryHandle = await window.showDirectoryPicker();
         currentRootDir = directoryHandle.name;
         currentRootPath = '';
+        currentTreeProvider = 'handle';
         currentRootHandle = directoryHandle;
         renderTree(directoryHandle.name, await buildHandleTree(directoryHandle));
         // The browser File System Access API does not expose the folder's
@@ -1471,6 +1697,27 @@ document.addEventListener('DOMContentLoaded', () => {
     const isCtrl = e.ctrlKey || e.metaKey;
     const key = e.key.toLowerCase();
 
+    if (e.key === 'Escape' && explorerContextMenu && !explorerContextMenu.classList.contains('hidden')) {
+      closeExplorerContextMenu();
+      return;
+    }
+    const explorerHasFocus = Boolean(treeView && treeView.contains(document.activeElement));
+    const typingInExplorer = Boolean(e.target.closest && e.target.closest('input, textarea, [contenteditable="true"]'));
+    if (!isCtrl && !e.altKey && explorerHasFocus && selectedTreeRel && !typingInExplorer) {
+      if (e.key === 'Delete') {
+        e.preventDefault();
+        closeExplorerContextMenu();
+        const selected = treePathIndex.get(pathCompareKey(selectedTreeRel));
+        if (selected) deleteTreeEntry(selected);
+        return;
+      }
+      if (e.key === 'F2') {
+        e.preventDefault();
+        beginInlineRename(treePathIndex.get(pathCompareKey(selectedTreeRel)));
+        return;
+      }
+    }
+
     // Ctrl + K chord handling (Ctrl+K -> Ctrl+O)
     if (isCtrl && key === 'k') {
       e.preventDefault();
@@ -1604,6 +1851,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const rootName = normalizePath(files[0].webkitRelativePath).split('/')[0];
       currentRootDir = rootName;
       currentRootPath = '';
+      currentTreeProvider = 'readonly';
       const tree = {};
       files.forEach(file => {
         const rel = normalizePath(file.webkitRelativePath);
@@ -1661,6 +1909,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function renderTree(rootName, treeData) {
     if (!treeView) return;
+    selectedTreeRel = null;
+    selectedFolderRel = null;
+    closeExplorerContextMenu();
     currentTreeData = treeData;
     currentTreeRootName = rootName;
     treePathIndex = new Map();
@@ -1673,7 +1924,9 @@ document.addEventListener('DOMContentLoaded', () => {
     root.append(document.createTextNode(rootName));
     root.addEventListener('click', () => {
       selectedFolderRel = null;
+      selectedTreeRel = null;
       updateFolderSelection();
+      updateExplorerSelection();
     });
     treeView.appendChild(root);
     treeRootContainerEl = buildTreeNodes(treeData);
@@ -1707,10 +1960,10 @@ document.addEventListener('DOMContentLoaded', () => {
     return icons[extension] || 'file-generic.svg';
   }
 
-  function openTreeFileNode(node, key) {
+  function openTreeFileNode(node, key, shouldFocus = false) {
     if (node.fileHandle) {
       node.fileHandle.getFile().then(file => file.text()).then(content => {
-        openFileDocument(null, node.fileHandle, key, node.parentHandle, content);
+        openFileDocument(null, node.fileHandle, key, node.parentHandle, content, shouldFocus);
         showStatus('Opened: ' + key);
       }).catch(err => showStatus('Could not read file: ' + err, 'error'));
       return;
@@ -1718,7 +1971,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (node.desktopPath && window.pywebview && window.pywebview.api && window.pywebview.api.read_file) {
       window.pywebview.api.read_file(node.desktopPath).then(result => {
         if (result.status !== 'success') throw new Error(result.message || 'Could not read file.');
-        openFileDocument(node.desktopPath, null, key, null, result.content);
+        openFileDocument(node.desktopPath, null, key, null, result.content, shouldFocus);
         showStatus('Opened: ' + node.desktopPath);
       }).catch(err => showStatus('Could not read file: ' + err, 'error'));
       return;
@@ -1734,7 +1987,7 @@ document.addEventListener('DOMContentLoaded', () => {
         .then(handleJsonResponse)
         .then(data => {
           if (data.status !== 'success') throw new Error(data.message || 'Could not read file.');
-          openFileDocument(data.path || node.desktopPath, null, key, null, data.content);
+          openFileDocument(data.path || node.desktopPath, null, key, null, data.content, shouldFocus);
           showStatus('Opened: ' + (data.path || node.desktopPath));
         })
         .catch(err => showStatus('Could not read file: ' + err, 'error'));
@@ -1749,7 +2002,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const reader = new FileReader();
     reader.onload = (ev) => {
       const pathVal = node.fileObj ? (node.fileObj.path || node.fileObj.webkitRelativePath) : null;
-      openFileDocument(pathVal ? normalizePath(pathVal) : null, null, key, null, ev.target.result);
+      openFileDocument(pathVal ? normalizePath(pathVal) : null, null, key, null, ev.target.result, shouldFocus);
       showStatus('Opened: ' + (activeFile.path || key));
     };
     reader.readAsText(node.fileObj);
@@ -1769,15 +2022,20 @@ document.addEventListener('DOMContentLoaded', () => {
         btn.draggable = true;
         btn.title = 'Drag to move';
         appendTreeIcon(btn, fileIconForName(key), key + ' file');
-        btn.append(document.createTextNode(key));
+        const label = document.createElement('span');
+        label.className = 'tree-label';
+        label.textContent = key;
+        btn.appendChild(label);
         btn.addEventListener('click', (e) => {
           e.stopPropagation();
+          selectedTreeRel = relPath;
           selectedFolderRel = null;
           updateFolderSelection();
+          updateExplorerSelection();
           const currentName = btn.dataset.treePath
             ? btn.dataset.treePath.split('/').pop()
             : key;
-          openTreeFileNode(node, currentName);
+          openTreeFileNode(node, currentName, false);
         });
         treePathIndex.set(pathCompareKey(relPath), {
           name: key, node, relPath, parentRel, isDir: false, buttonEl: btn, kidsEl: null,
@@ -1793,13 +2051,18 @@ document.addEventListener('DOMContentLoaded', () => {
         caret.textContent = '^ ';
         fb.appendChild(caret);
         appendTreeIcon(fb, 'folder.svg', 'Folder');
-        fb.append(document.createTextNode(key));
+        const label = document.createElement('span');
+        label.className = 'tree-label';
+        label.textContent = key;
+        fb.appendChild(label);
         const kids = buildTreeNodes(node.children, depth + 1, relPath);
         kids.style.display = 'block';
         fb.addEventListener('click', (e) => {
           e.stopPropagation();
+          selectedTreeRel = relPath;
           selectedFolderRel = relPath;
           updateFolderSelection();
+          updateExplorerSelection();
           const hidden = kids.style.display === 'none';
           kids.style.display = hidden ? 'block' : 'none';
           caret.textContent = (hidden ? '^ ' : 'v ');
@@ -2246,6 +2509,7 @@ document.addEventListener('DOMContentLoaded', () => {
     treePathIndex.forEach(candidate => {
       if (candidate.relPath === oldRel || candidate.relPath.startsWith(oldRel + '/')) affected.push(candidate);
     });
+    updateActiveFilePathOnRename(oldRel, newRel, oldAbs, newAbs, affected);
     affected.forEach(candidate => treePathIndex.delete(pathCompareKey(candidate.relPath)));
 
     const oldAbsNorm = oldAbs ? normalizePath(oldAbs) : null;
@@ -2305,9 +2569,9 @@ document.addEventListener('DOMContentLoaded', () => {
     if (oldParentRel !== newParentRel) syncChildrenObjectOrder(oldParentRel);
     syncChildrenObjectOrder(newParentRel);
     saveTreeOrder();
-    updateActiveFilePathOnRename(oldRel, newRel, oldAbs, newAbs);
     retargetSelectedFolder(oldRel, newRel);
     updateFolderSelection();
+    updateExplorerSelection();
     if (newAbsNorm) authorizeDesktopTreePath(newAbsNorm);
   }
 
@@ -2358,47 +2622,67 @@ document.addEventListener('DOMContentLoaded', () => {
     showStatus(activeFile.name + ' was deleted outside the editor. Unsaved changes are kept in the editor.', 'warn');
   }
 
-  function updateActiveFilePathOnRename(oldRel, newRel, oldAbs, newAbs) {
-    if (!activeFile.path) return;
-    const beforeRel = relativePathForActiveFile();
-    const wasExactFile = Boolean(
-      (oldAbs && pathCompareKey(activeFile.path) === pathCompareKey(oldAbs))
-      || (beforeRel && oldRel && pathCompareKey(beforeRel) === pathCompareKey(oldRel))
-    );
-    let retargeted = null;
+  function updateActiveFilePathOnRename(oldRel, newRel, oldAbs, newAbs, affectedEntries = []) {
+    let changed = false;
+    const renamedEntry = affectedEntries.find(candidate => candidate.relPath === oldRel);
+    const renamedDirectory = renamedEntry ? renamedEntry.isDir : false;
+    openDocuments.forEach(documentState => {
+      let documentChanged = false;
+      const originalPath = documentState.path;
+      const relative = documentPathRelativeToProject(documentState);
+      let retargeted = null;
+      let exactFileRename = false;
 
-    if (oldAbs && newAbs) {
-      const ap = normalizePath(activeFile.path);
-      const aKey = pathCompareKey(ap);
-      const oKey = pathCompareKey(oldAbs);
-      if (aKey === oKey || aKey.startsWith(oKey + '/')) {
-        retargeted = normalizePath(newAbs) + ap.slice(normalizePath(oldAbs).length);
-      }
-    }
-    if (!retargeted) {
-      const activeRel = relativePathForActiveFile();
-      if (activeRel && oldRel
-        && (pathCompareKey(activeRel) === pathCompareKey(oldRel)
-          || pathCompareKey(activeRel).startsWith(pathCompareKey(oldRel) + '/'))) {
-        const newActiveRel = newRel + activeRel.slice(oldRel.length);
-        const current = normalizePath(activeFile.path);
-        if (/^[A-Za-z]:\//.test(current) || current.startsWith('/')) {
-          const root = cleanRelPath(currentRootPath || '');
-          retargeted = root ? root + '/' + newActiveRel : newActiveRel;
-        } else {
-          retargeted = newActiveRel;
+      if (originalPath && oldAbs && newAbs) {
+        const path = normalizePath(originalPath);
+        const oldPath = normalizePath(oldAbs);
+        if (pathCompareKey(path) === pathCompareKey(oldPath)
+          || pathCompareKey(path).startsWith(pathCompareKey(oldPath) + '/')) {
+          retargeted = normalizePath(newAbs) + path.slice(oldPath.length);
+          exactFileRename = pathCompareKey(path) === pathCompareKey(oldPath) && !renamedDirectory;
         }
       }
-    }
-    if (!retargeted) return;
 
-    activeFile.path = retargeted;
-    clearActiveFileDeleted();
-    if (wasExactFile) {
-      activeFile.name = newRel.split('/').pop();
-      activeFile.ext = extOf(activeFile.name);
-    }
-    renderFileTabs();
+      if (!retargeted && originalPath && relative
+        && (pathCompareKey(relative) === pathCompareKey(oldRel)
+          || pathCompareKey(relative).startsWith(pathCompareKey(oldRel) + '/'))) {
+        const suffix = relative.slice(oldRel.length);
+        const prefix = originalPath.slice(0, originalPath.length - relative.length);
+        retargeted = prefix + newRel + suffix;
+        exactFileRename = !suffix && !renamedDirectory;
+      }
+
+      if (retargeted && retargeted !== originalPath) {
+        documentState.path = retargeted;
+        changed = documentChanged = true;
+      }
+
+      if (!retargeted && documentState.handle) {
+        const matchingEntry = affectedEntries.find(candidate => candidate.node
+          && (candidate.node.fileHandle === documentState.handle || candidate.node.handle === documentState.handle));
+        if (matchingEntry && !matchingEntry.isDir) {
+          const matchingNewRel = newRel + matchingEntry.relPath.slice(oldRel.length);
+          documentState.name = matchingNewRel.split('/').pop();
+          documentState.ext = extOf(documentState.name);
+          changed = documentChanged = true;
+          exactFileRename = matchingEntry.relPath === oldRel;
+        }
+      }
+
+      if (exactFileRename) {
+        documentState.name = newRel.split('/').pop();
+        documentState.ext = extOf(documentState.name);
+        if (documentState === activeFile && monacoEditor && isMonacoReady) {
+          const model = monacoEditor.getModel();
+          if (model) monaco.editor.setModelLanguage(model, getMonacoLanguage(documentState.ext));
+        } else if (documentState === activeFile && fallbackEditor) {
+          fallbackEditor.setLanguage(getMonacoLanguage(documentState.ext));
+        }
+        changed = documentChanged = true;
+      }
+      if (documentState === activeFile && documentChanged) clearActiveFileDeleted();
+    });
+    if (changed) renderFileTabs();
   }
 
   async function authorizeDesktopTreePath(absolutePath) {
@@ -2430,7 +2714,11 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!parentChildren) return false;
 
     const node = ev.isDir
-      ? { __type__: 'dir', children: {} }
+      ? {
+        __type__: 'dir',
+        children: {},
+        ...(ev.directoryHandle ? { handle: ev.directoryHandle, parentHandle: ev.parentHandle } : {}),
+      }
       : {
         __type__: 'file',
         ...(ev.absolutePath ? { desktopPath: ev.absolutePath } : {}),
@@ -2465,8 +2753,11 @@ document.addEventListener('DOMContentLoaded', () => {
     if (selectedFolderRel && (pathCompareKey(selectedFolderRel) === pathCompareKey(targetRel)
       || selectedFolderRel.startsWith(targetRel + '/'))) {
       selectedFolderRel = null;
-      updateFolderSelection();
     }
+    if (selectedTreeRel && (pathCompareKey(selectedTreeRel) === pathCompareKey(targetRel)
+      || selectedTreeRel.startsWith(targetRel + '/'))) selectedTreeRel = null;
+    updateFolderSelection();
+    updateExplorerSelection();
     markActiveFileDeleted(targetRel, ev.absolutePath || (entry.node ? entry.node.desktopPath : null), entry.isDir);
 
     const parentEntry = getParentTreeEntry(entry.parentRel);
@@ -2532,9 +2823,10 @@ document.addEventListener('DOMContentLoaded', () => {
     treePathIndex.forEach(candidate => {
       if (candidate.relPath === oldRel || candidate.relPath.startsWith(oldRel + '/')) affected.push(candidate);
     });
-    affected.forEach(candidate => treePathIndex.delete(pathCompareKey(candidate.relPath)));
     const oldAbsNorm = ev.oldAbsolutePath ? normalizePath(ev.oldAbsolutePath) : null;
     const newAbsNorm = ev.absolutePath ? normalizePath(ev.absolutePath) : null;
+    updateActiveFilePathOnRename(oldRel, newRel, oldAbsNorm, newAbsNorm, affected);
+    affected.forEach(candidate => treePathIndex.delete(pathCompareKey(candidate.relPath)));
     affected.forEach(candidate => {
       const suffix = candidate.relPath.slice(oldRel.length);
       const isMovedEntry = candidate === entry;
@@ -2558,8 +2850,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (entry.node && !entry.isDir && newAbsNorm) entry.node.desktopPath = newAbsNorm;
     newChildren[newName] = entry.node;
 
-    const labelNode = Array.from(entry.buttonEl.childNodes)
-      .find(child => child.nodeType === 3 && child.textContent.trim());
+    const labelNode = entry.buttonEl.querySelector('.tree-label');
     if (labelNode) labelNode.textContent = newName;
     if (!entry.isDir) {
       const icon = entry.buttonEl.querySelector('img.tree-icon');
@@ -2575,9 +2866,9 @@ document.addEventListener('DOMContentLoaded', () => {
     if (oldParentRel !== newParentRel) syncChildrenObjectOrder(oldParentRel);
     syncChildrenObjectOrder(newParentRel);
 
-    updateActiveFilePathOnRename(oldRel, newRel, ev.oldAbsolutePath, ev.absolutePath);
     retargetSelectedFolder(oldRel, newRel);
     updateFolderSelection();
+    updateExplorerSelection();
     if (ev.absolutePath) authorizeDesktopTreePath(ev.absolutePath);
     return true;
   }
@@ -2998,8 +3289,22 @@ document.addEventListener('DOMContentLoaded', () => {
     treeView.addEventListener('click', (event) => {
       if (!event.target.closest || !event.target.closest('[data-tree-path]')) {
         selectedFolderRel = null;
+        selectedTreeRel = null;
         updateFolderSelection();
+        updateExplorerSelection();
       }
+    });
+    treeView.addEventListener('contextmenu', (event) => {
+      const row = event.target.closest && event.target.closest('.tree-file, .tree-folder');
+      if (!row) return;
+      if (!row.dataset.treePath) {
+        event.preventDefault();
+        return;
+      }
+      const entry = treePathIndex.get(pathCompareKey(row.dataset.treePath));
+      if (!entry) return;
+      event.preventDefault();
+      showExplorerContextMenu(entry, event);
     });
     treeView.addEventListener('dragstart', handleTreeDragStart);
     treeView.addEventListener('dragover', handleTreeDragOver);
@@ -3007,6 +3312,25 @@ document.addEventListener('DOMContentLoaded', () => {
     treeView.addEventListener('drop', handleTreeDrop);
     treeView.addEventListener('dragend', handleTreeDragEnd);
   }
+
+  if (explorerContextMenu) {
+    explorerContextMenu.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const action = event.target.closest && event.target.closest('[data-explorer-action]');
+      if (!action) return;
+      closeExplorerContextMenu();
+      const entry = selectedTreeRel
+        ? treePathIndex.get(pathCompareKey(selectedTreeRel)) : null;
+      if (!entry) return;
+      if (action.dataset.explorerAction === 'rename') beginInlineRename(entry);
+      else if (action.dataset.explorerAction === 'delete') deleteTreeEntry(entry);
+    });
+  }
+  document.addEventListener('click', (event) => {
+    if (explorerContextMenu && !explorerContextMenu.contains(event.target)) closeExplorerContextMenu();
+  });
+  window.addEventListener('resize', closeExplorerContextMenu);
+  if (treeView) treeView.addEventListener('scroll', closeExplorerContextMenu, true);
 
   // Watch the server workspace by default; opening a folder via the
   // desktop dialog repoints the watcher at that folder, and handle-backed

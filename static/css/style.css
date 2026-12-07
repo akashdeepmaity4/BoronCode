@@ -1,5 +1,4 @@
 :root {
-  /* Three-level surface system: L0 editor/canvas, L1 sidebar/tree, L2 header/menus/popovers. */
   --surface-0: #181818;
   --surface-1: #161616;
   --surface-2: #1c1c1c;
@@ -25,11 +24,11 @@
 
   /* changeable - Initial Monaco syntax colors*/
   --syntax-color-default: #d4d4d4;
-  --syntax-color-comment: #e3a004;
+   --syntax-color-comment: #6a9955;
   --syntax-color-keyword: #569cd6;
-  --syntax-color-string: #05c732;
-  --syntax-color-number: #b7fe91;
-  --syntax-color-variable: #9cdcfe;
+  --syntax-color-string: #ce9178;
+  --syntax-color-number: #b5cea8;
+  --syntax-color-variable: #a6dffd;
   --syntax-color-parameter: #9cdcfe;
   --syntax-color-function: #dcdcaa;
   --syntax-color-type: #4ec9b0;
@@ -94,7 +93,7 @@ body.theme-light {
   --syntax-color-parameter: #001080;
   --syntax-color-function: #795e26;
   --syntax-color-type: #267f99;
-  --syntax-color-constant: #0000ff;
+  --syntax-color-constant: #057ed5;
   --syntax-color-operator: #1e1e1e;
   --syntax-color-punctuation: #383838;
   --syntax-color-regex: #811f3f;
@@ -345,7 +344,17 @@ body {
   font-weight: 600;
 }
 
+.tree-label {
+  min-width: 0;
+}
+
 .tree-folder.selected-folder {
+  background-color: var(--editor-selection);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.tree-file.selected-item,
+.tree-folder.selected-item {
   background-color: var(--editor-selection);
   box-shadow: inset 0 0 0 1px var(--accent);
 }
@@ -379,6 +388,51 @@ body {
   border-radius: 2px;
   background-color: var(--accent);
   pointer-events: none;
+}
+
+.explorer-context-menu {
+  position: fixed;
+  z-index: 5000;
+  min-width: 150px;
+  padding: 4px;
+  border: 1px solid var(--menu-border);
+  border-radius: 6px;
+  background: var(--menu-bg);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.explorer-context-menu.hidden {
+  display: none;
+}
+
+.explorer-context-menu button {
+  display: block;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-main);
+  text-align: left;
+  cursor: pointer;
+}
+
+.explorer-context-menu button:hover,
+.explorer-context-menu button:focus-visible {
+  background: var(--bg-hover);
+}
+
+.tree-rename-input {
+  min-width: 40px;
+  max-width: 100%;
+  padding: 2px 4px;
+  border: 1px solid var(--accent);
+  border-radius: 2px;
+  background: var(--bg-dark);
+  color: var(--text-main);
+  font: inherit;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 /* ---- Workspace / editor ---- */
