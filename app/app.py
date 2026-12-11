@@ -758,17 +758,20 @@ def run_file():
             return missing_interpreter(spec['label'])
         cmd = [interpreter, resolved]
 
-    try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=15, shell=False)
-        response = {'status': 'success', 'stdout': result.stdout, 'stderr': result.stderr}
-        if warning:
-            response['warning'] = warning
-        return jsonify(response)
-    except Exception as e:
-        response = {'status': 'error', 'message': str(e)}
-        if warning:
-            response['warning'] = warning
-        return jsonify(response), 500
+    # Run interactive/script files in a real terminal so print() and input()
+    # are visible and the process is not killed after 15 seconds.
+    cwd = os.path.dirname(resolved) or resolve_terminal_cwd(resolved, data.get('folderPath', ''))
+    terminal_command, error = popen_terminal(cwd, cmd)
+    if error:
+        return jsonify({'status': 'error', 'message': error}), 500
+    response = {
+        'status': 'success',
+        'terminal': terminal_command[0],
+        'message': f'Running {os.path.basename(resolved)} in terminal.'
+    }
+    if warning:
+        response['warning'] = warning
+    return jsonify(response)
 
 
 def resolve_terminal_cwd(active_path="", folder_path=""):
@@ -813,21 +816,45 @@ def native_terminal_command(cwd, run_command=None):
     return ['x-terminal-emulator']
 
 
+def windows_cmd_terminal_command(cwd, run_command=None):
+    """Fallback Windows terminal when Windows Terminal (wt.exe) is unavailable."""
+    if run_command:
+        # /D sets the new window's working directory; /k keeps it open after the command.
+        return ['cmd', '/c', 'start', '', '/D', cwd, 'cmd', '/k', subprocess.list2cmdline(run_command)]
+    return ['cmd', '/c', 'start', '', '/D', cwd, 'cmd']
+
+
+def popen_terminal(cwd, run_command=None):
+    """Launch a native terminal, falling back to cmd.exe on Windows if wt.exe is missing."""
+    terminal_command = native_terminal_command(cwd, run_command)
+    try:
+        subprocess.Popen(terminal_command, cwd=cwd, shell=False)
+        return terminal_command, None
+    except FileNotFoundError:
+        if sys.platform == 'win32' and terminal_command and terminal_command[0].lower() == 'wt.exe':
+            fallback = windows_cmd_terminal_command(cwd, run_command)
+            try:
+                subprocess.Popen(fallback, cwd=cwd, shell=False)
+                return fallback, None
+            except Exception as e:
+                return None, str(e)
+        return None, f'{terminal_command[0]} was not found on this system.'
+    except OSError as e:
+        return None, str(e)
+
+
 @app.route('/launch-native-terminal', methods=['POST'])
 def launch_native_terminal():
     data = request.get_json(silent=True) or {}
     cwd = resolve_terminal_cwd(data.get('activePath', ''), data.get('folderPath', ''))
     used_temp = cwd == os.path.normpath(tempfile.gettempdir())
-    command = native_terminal_command(cwd)
-    try:
-        subprocess.Popen(command, cwd=cwd, shell=False)
-    except FileNotFoundError:
+    command, error = popen_terminal(cwd)
+    if error:
+        missing = command[0] if command else 'terminal'
         return jsonify({
             'status': 'error',
-            'message': f'{command[0]} was not found on this system.'
+            'message': error
         }), 500
-    except OSError as e:
-        return jsonify({'status': 'error', 'message': str(e)}), 500
     message = f'Terminal opened in {cwd}.'
     if used_temp:
         message += ' No project folder or file is open, so the temp directory was used.'
@@ -864,16 +891,9 @@ def run_c_file_in_terminal(data):
 
     cwd = resolve_terminal_cwd(data.get('activePath', '') or resolved, data.get('folderPath', ''))
     command = [runner, '-run', resolved]
-    terminal_command = native_terminal_command(cwd, command)
-    try:
-        subprocess.Popen(terminal_command, cwd=cwd, shell=False)
-    except FileNotFoundError:
-        return jsonify({
-            'status': 'error',
-            'message': f'{terminal_command[0]} was not found on this system.'
-        }), 500
-    except OSError as e:
-        return jsonify({'status': 'error', 'message': str(e)}), 500
+    terminal_command, error = popen_terminal(cwd, command)
+    if error:
+        return jsonify({'status': 'error', 'message': error}), 500
 
     return jsonify({
         'status': 'success',

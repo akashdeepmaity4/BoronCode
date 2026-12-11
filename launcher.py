@@ -1,3 +1,7 @@
+"""
+Actual launcher script - webview runner
+"""
+
 import os
 import shutil
 import sys
@@ -61,12 +65,6 @@ class DesktopFileApi:
         return False
 
     def authorize_path(self, path):
-        """Authorize a file created/renamed externally inside an opened folder.
-
-        The folder dialog authorizes every file present at open time; files
-        created afterwards (reported by the filesystem watcher) are only
-        authorized when they are existing files under one of those roots.
-        """
         if not isinstance(path, str) or not path:
             return {'status': 'error', 'message': 'Invalid file path.'}
         normalized = self._normalize(path)

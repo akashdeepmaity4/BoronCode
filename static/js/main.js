@@ -1314,7 +1314,11 @@ document.addEventListener('DOMContentLoaded', () => {
     fetch('/run-file', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: activeFile.path })
+      body: JSON.stringify({
+        path: activeFile.path,
+        activePath: activeFile.path || '',
+        folderPath: currentRootPath || ''
+      })
     })
       .then(handleJsonResponse)
       .then(data => {
@@ -1323,8 +1327,14 @@ document.addEventListener('DOMContentLoaded', () => {
           return;
         }
         if (data.warning) showStatus(data.warning, 'warn');
-        if (data.status === 'error') showStatus('Execution error: ' + data.message, 'error');
-        else alert(data.stdout || data.stderr || 'Execution completed with no output.');
+        if (data.status === 'error') {
+          showStatus('Execution error: ' + data.message, 'error');
+          return;
+        }
+        // Script runs in a real terminal window (no 15s timeout, output stays visible).
+        if (data.message) showStatus(data.message, 'success');
+        else if (data.stdout || data.stderr) alert(data.stdout || data.stderr);
+        else showStatus('Execution completed.', 'success');
       })
       .catch(err => showStatus('Run failed: ' + err, 'error'));
   }
