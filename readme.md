@@ -12,7 +12,7 @@ Lightweight, low-storage code editor built on **Monaco Editor** with an offline 
 [![Flask](https://img.shields.io/badge/flask-%23000.svg?style=for-the-badge&logo=flask&logoColor=white)](https://flask.palletsprojects.com)
 
 ![License](https://img.shields.io/badge/license-MIT-blue)
-![Version](https://img.shields.io/badge/version-4.1.0-green)
+![Version](https://img.shields.io/badge/version-4.2.0-green)
 ![ParentProduct](https://img.shields.io/badge/aBoronSuiteProduct-yellow)
 
 <br/>
