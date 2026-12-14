@@ -24,9 +24,9 @@
 
   /* changeable - Initial Monaco syntax colors*/
   --syntax-color-default: #d4d4d4;
-   --syntax-color-comment: #6a9955;
+  --syntax-color-comment: #6a9955;
   --syntax-color-keyword: #569cd6;
-  --syntax-color-string: #ce9178;
+  --syntax-color-string: #deae9b;
   --syntax-color-number: #b5cea8;
   --syntax-color-variable: #a6dffd;
   --syntax-color-parameter: #9cdcfe;
@@ -860,7 +860,7 @@ body {
   flex: 0 0 auto;
 }
 
-.theme-tweaker-panel > .subpanel-btn {
+.theme-tweaker-panel>.subpanel-btn {
   position: sticky;
   bottom: 0;
   align-self: stretch;

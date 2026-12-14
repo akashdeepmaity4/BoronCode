@@ -1,11 +1,13 @@
 """
-Regression test: C compiler/interpreter workflow (TinyCC/TCC) start to finish.
+Regression test: C compiler/interpreter workflow (system compiler preferred, TinyCC fallback).
 
 Covers:
-- TinyCC runner discovery (find_tcc_runner / bundled static/vendor/TinyCC/tcc.exe)
-- real compile+run workflow via run_c_file() (captures stdout/stderr)
-- /run-c-in-terminal endpoint selects TinyCC `-run` command (terminal launch mocked)
-- /run-file for .c routes to the terminal C workflow (terminal launch mocked)
+- system compiler discovery is preferred (find_c_compiler path)
+- bundled TinyCC is used only as fallback when no system compiler is found
+- real TinyCC execution works (`tcc -run`) when TinyCC is selected
+- run_c_file() compile+run capture workflow
+- /run-c-in-terminal prefers system compiler (compile then run exe) and falls back to TinyCC
+- /run-file for .c routes to terminal C workflow
 
 Run from repo root:
   python reg-tests/test-tcc.py
@@ -37,6 +39,8 @@ def ok(msg: str) -> None:
 def main() -> None:
     td = tempfile.mkdtemp(prefix="boron-creg-")
     real_popen = appmod.popen_terminal
+    real_find_c_compiler = appmod.find_c_compiler
+    real_find_bundled_tcc = appmod.find_bundled_tcc
     try:
         src = os.path.join(td, "hello.c")
         with open(src, "w", encoding="utf-8", newline="\n") as f:
@@ -48,17 +52,20 @@ def main() -> None:
                 "}\n"
             )
 
-        # 1) TCC runner discovery (bundled or system tcc)
-        runner = appmod.find_tcc_runner()
-        if not runner:
-            fail("find_tcc_runner() did not find TinyCC/tcc")
-        if not os.path.isfile(runner):
-            fail(f"find_tcc_runner() returned non-existent path: {runner}")
-        ok(f"tcc runner discovered: {runner}")
+        # 1) Discovery: system compiler finder exists and bundled TinyCC is discoverable.
+        system_compiler = real_find_c_compiler()
+        bundled_tcc = real_find_bundled_tcc()
+        if not bundled_tcc or not os.path.isfile(bundled_tcc):
+            fail("bundled TinyCC not found (expected fallback to exist)")
+        ok(f"bundled TinyCC available: {bundled_tcc}")
+        if system_compiler:
+            ok(f"system C compiler discovered: {system_compiler}")
+        else:
+            ok("no system C compiler discovered (will test bundled fallback path)")
 
-        # 2) Real TinyCC execution (actual compiler/interpreter workflow)
+        # 2) Real TinyCC execution (actual fallback compiler workflow)
         proc = subprocess.run(
-            [runner, "-run", src],
+            [bundled_tcc, "-run", src],
             capture_output=True,
             text=True,
             timeout=30,
@@ -71,10 +78,9 @@ def main() -> None:
             fail(f"tcc -run missing marker. stdout={proc.stdout!r} stderr={proc.stderr!r}")
         ok("tcc -run executes C source end-to-end")
 
-        # 3) Compile+run capture workflow via run_c_file() (used by backend C execution)
+        # 3) Compile+run capture workflow via run_c_file()
         with appmod.app.app_context():
             response = appmod.run_c_file(src)
-            # Flask may return (response, status) or response
             if isinstance(response, tuple):
                 flask_resp, status = response
             else:
@@ -88,7 +94,9 @@ def main() -> None:
             fail(f"run_c_file() missing stdout marker: {data}")
         ok("run_c_file() compiles and runs C source (capture workflow)")
 
-        # 4) Terminal C workflow endpoint selects TCC -run command (mock popen, no real terminal)
+        client = appmod.app.test_client()
+
+        # 4) Preferred system compiler path (mocked gcc): compile to exe, then run exe in terminal.
         calls = {}
 
         def fake_popen(cwd, run_command=None):
@@ -98,46 +106,108 @@ def main() -> None:
             return (["cmd", "/k", "echo test"], None)
 
         appmod.popen_terminal = fake_popen
-        client = appmod.app.test_client()
+        fake_gcc = os.path.join(td, "gcc.exe" if os.name == "nt" else "gcc")
+        with open(fake_gcc, "w", encoding="utf-8") as f:
+            f.write("fake")
+        appmod.find_c_compiler = lambda: fake_gcc
+        appmod.find_bundled_tcc = lambda: bundled_tcc
 
-        resp = client.post("/run-c-in-terminal", json={"path": src, "activePath": src, "folderPath": td})
-        data = resp.get_json() or {}
+        real_run = appmod.subprocess.run
+
+        def fake_compile_run(cmd, capture_output=True, text=True, timeout=60, shell=False, cwd=None):
+            # simulate successful compilation by creating the output file
+            out_path = cmd[-1]
+            os.makedirs(os.path.dirname(out_path), exist_ok=True)
+            with open(out_path, "wb") as f:
+                f.write(b"exe")
+            class R:
+                returncode = 0
+                stdout = ""
+                stderr = "warning: fake compiler warning"
+            return R()
+
+        appmod.subprocess.run = fake_compile_run
+        try:
+            resp = client.post("/run-c-in-terminal", json={"path": src, "activePath": src, "folderPath": td})
+            data = resp.get_json() or {}
+        finally:
+            appmod.subprocess.run = real_run
+
         if resp.status_code != 200 or data.get("status") != "success":
-            fail(f"/run-c-in-terminal bad response: {resp.status_code} {data}")
+            fail(f"/run-c-in-terminal (system compiler) bad response: {resp.status_code} {data}")
         cmd = calls.get("run_command")
-        if not isinstance(cmd, list) or len(cmd) < 3:
-            fail(f"/run-c-in-terminal did not launch expected command: {calls}")
-        if cmd[1] != "-run":
-            fail(f"/run-c-in-terminal command missing -run: {cmd}")
-        if os.path.normcase(os.path.abspath(cmd[-1])) != os.path.normcase(os.path.abspath(src)):
-            fail(f"/run-c-in-terminal command target mismatch: {cmd}")
-        if not os.path.isfile(cmd[0]):
-            fail(f"/run-c-in-terminal runner does not exist: {cmd[0]}")
-        ok("/run-c-in-terminal selects TinyCC -run terminal command")
+        if not isinstance(cmd, list) or len(cmd) != 1:
+            fail(f"/run-c-in-terminal should run compiled exe when gcc/clang is selected: {calls}")
+        if not str(cmd[0]).lower().endswith(".exe" if os.name == "nt" else "hello"):
+            fail(f"compiled output command unexpected: {cmd}")
+        if data.get("usedBundledTcc") is not False:
+            fail(f"system compiler path should not mark bundled TinyCC: {data}")
+        if "compiled" not in (data.get("message") or "").lower():
+            fail(f"system compiler path message unexpected: {data}")
+        ok("/run-c-in-terminal prefers system compiler (compiles then runs executable)")
 
-        # 5) /run-file for .c routes to terminal workflow (same contract)
+        # 5) Fallback path: no system compiler found => bundled TinyCC -run.
         calls.clear()
-        resp2 = client.post("/run-file", json={"path": src, "activePath": src, "folderPath": td})
+        appmod.find_c_compiler = lambda: ""
+        appmod.find_bundled_tcc = lambda: bundled_tcc
+        resp2 = client.post("/run-c-in-terminal", json={"path": src, "activePath": src, "folderPath": td})
         data2 = resp2.get_json() or {}
         if resp2.status_code != 200 or data2.get("status") != "success":
-            fail(f"/run-file (.c) bad response: {resp2.status_code} {data2}")
+            fail(f"/run-c-in-terminal (TinyCC fallback) bad response: {resp2.status_code} {data2}")
         cmd2 = calls.get("run_command")
-        if not isinstance(cmd2, list) or cmd2[1:2] != ["-run"]:
-            fail(f"/run-file (.c) did not route to tcc -run terminal command: {calls}")
-        ok("/run-file routes .c files to TinyCC terminal workflow")
+        if not isinstance(cmd2, list) or len(cmd2) < 3 or cmd2[1] != "-run":
+            fail(f"fallback should use TinyCC -run: {calls}")
+        if os.path.normcase(os.path.abspath(cmd2[-1])) != os.path.normcase(os.path.abspath(src)):
+            fail(f"TinyCC fallback target mismatch: {cmd2}")
+        if data2.get("usedBundledTcc") is not True:
+            fail(f"TinyCC fallback should report usedBundledTcc: {data2}")
+        if "tinycc" not in (data2.get("message") or "").lower():
+            fail(f"TinyCC fallback message unexpected: {data2}")
+        ok("/run-c-in-terminal falls back to bundled TinyCC when no system compiler is found")
 
-        # 6) missing file rejected
-        resp3 = client.post("/run-c-in-terminal", json={"path": os.path.join(td, "nope.c")})
+        # 6) /run-file for .c routes to terminal workflow (uses current compiler selection).
+        calls.clear()
+        appmod.find_c_compiler = lambda: ""
+        appmod.find_bundled_tcc = lambda: bundled_tcc
+        resp3 = client.post("/run-file", json={"path": src, "activePath": src, "folderPath": td})
         data3 = resp3.get_json() or {}
-        if resp3.status_code != 400:
-            fail(f"missing .c path should be 400: {resp3.status_code} {data3}")
+        if resp3.status_code != 200 or data3.get("status") != "success":
+            fail(f"/run-file (.c) bad response: {resp3.status_code} {data3}")
+        cmd3 = calls.get("run_command")
+        if not isinstance(cmd3, list) or cmd3[1:2] != ["-run"]:
+            fail(f"/run-file (.c) did not route to terminal C command: {calls}")
+        ok("/run-file routes .c files to C terminal workflow")
+
+        # 7) missing file rejected
+        appmod.find_c_compiler = real_find_c_compiler
+        appmod.find_bundled_tcc = real_find_bundled_tcc
+        resp4 = client.post("/run-c-in-terminal", json={"path": os.path.join(td, "nope.c")})
+        data4 = resp4.get_json() or {}
+        if resp4.status_code != 400:
+            fail(f"missing .c path should be 400: {resp4.status_code} {data4}")
         ok("invalid/missing C path is rejected")
+
+        # 8) no compiler at all
+        appmod.find_c_compiler = lambda: ""
+        appmod.find_bundled_tcc = lambda: ""
+        resp5 = client.post("/run-c-in-terminal", json={"path": src})
+        data5 = resp5.get_json() or {}
+        if resp5.status_code != 500 or data5.get("status") != "interpreter-missing":
+            fail(f"no-compiler case wrong: {resp5.status_code} {data5}")
+        ok("missing C compiler returns interpreter-missing")
 
         print("PASS")
     finally:
         appmod.popen_terminal = real_popen
+        appmod.find_c_compiler = real_find_c_compiler
+        appmod.find_bundled_tcc = real_find_bundled_tcc
+        try:
+            appmod.subprocess.run = real_run
+        except Exception:
+            pass
         shutil.rmtree(td, ignore_errors=True)
 
 
 if __name__ == "__main__":
     main()
+

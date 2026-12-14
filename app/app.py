@@ -626,15 +626,11 @@ def find_c_compiler():
     return find_interpreter(C_COMPILER_COMMANDS, C_COMPILER_PATHS)
 
 
-def find_tcc_runner():
-    """Find a TCC executable suitable for the interactive `tcc -run` command."""
-    for name in ('CC', 'C_COMPILER'):
-        candidate = executable_from_env(name)
-        if candidate and 'tcc' in os.path.basename(candidate).lower():
-            return candidate
+def find_bundled_tcc():
+    """Return the bundled TinyCC executable when available."""
     if os.path.isfile(TINYCC_EXECUTABLE):
         return TINYCC_EXECUTABLE
-    return find_interpreter(('tcc',), ('usr/bin/tcc', 'usr/local/tcc', 'opt/homebrew/bin/tcc'))
+    return None
 
 
 def c_compile_command(compiler, source, output):
@@ -643,6 +639,16 @@ def c_compile_command(compiler, source, output):
     if base in ('cl', 'clang-cl'):
         return [compiler, '/nologo', source, f'/Fe:{output}']
     return [compiler, source, '-o', output]
+
+
+def c_compiler_display_name(compiler):
+    """Human-readable compiler name for terminal/status messages."""
+    if not compiler:
+        return 'C compiler'
+    base = os.path.basename(compiler).lower()
+    if base in ('tcc.exe', 'tcc', 'i386-win32-tcc.exe'):
+        return 'TinyCC'
+    return os.path.basename(compiler)
 
 
 def run_error(message, warning=None):
@@ -874,7 +880,11 @@ def run_c_in_terminal():
 
 
 def run_c_file_in_terminal(data):
-    """Start a saved C file with TinyCC in the native terminal."""
+    """Compile/run a saved C file in the native terminal.
+
+    Prefers a system compiler (CC/C_COMPILER, gcc, cc, clang, cl, then tcc).
+    Falls back to bundled TinyCC only when no C compiler is found.
+    """
     file_path = data.get('path') or data.get('activePath') or ''
     resolved = resolve_runnable_path(file_path)
     if not resolved:
@@ -882,26 +892,64 @@ def run_c_file_in_terminal(data):
     if not resolved.lower().endswith('.c'):
         return jsonify({
             'status': 'error',
-            'message': 'Only .c files can be run with TinyCC.'
+            'message': 'Only .c files can be run.'
         }), 400
 
-    runner = find_tcc_runner()
-    if not runner:
-        return missing_interpreter('c')
+    compiler = find_c_compiler()
+    warning = None
+    used_bundled_tcc = False
+    if not compiler:
+        compiler = find_bundled_tcc()
+        used_bundled_tcc = bool(compiler)
+        if not compiler:
+            return missing_interpreter('c')
+        warning = TINYCC_WARNING
 
     cwd = resolve_terminal_cwd(data.get('activePath', '') or resolved, data.get('folderPath', ''))
-    command = [runner, '-run', resolved]
+
+    # Use TinyCC's direct -run mode when TinyCC is the selected compiler.
+    compiler_base = os.path.basename(compiler).lower().split('.')[0]
+    if compiler_base in ('tcc', 'i386-win32-tcc'):
+        command = [compiler, '-run', resolved]
+        message = f'Running {os.path.basename(resolved)} in terminal with TinyCC.'
+    else:
+        output = os.path.join(cwd, os.path.splitext(os.path.basename(resolved))[0])
+        if os.name == 'nt':
+            output += '.exe'
+        try:
+            compiled = subprocess.run(
+                c_compile_command(compiler, resolved, output),
+                capture_output=True, text=True, timeout=60, shell=False, cwd=cwd
+            )
+        except Exception as e:
+            return run_error(str(e), warning)
+        if compiled.returncode != 0 or not os.path.isfile(output):
+            detail = (compiled.stderr or compiled.stdout or 'C compilation failed.').strip()
+            return run_error(detail, warning)
+        command = [output]
+        compiler_name = c_compiler_display_name(compiler)
+        compile_stderr = (compiled.stderr or '').strip()
+        message = f'Compiled {os.path.basename(resolved)} with {compiler_name}. Running in terminal.'
+
     terminal_command, error = popen_terminal(cwd, command)
     if error:
         return jsonify({'status': 'error', 'message': error}), 500
 
-    return jsonify({
+    response = {
         'status': 'success',
-        'message': f'Running {os.path.basename(resolved)} in terminal with TinyCC.',
+        'message': message,
         'terminal': terminal_command[0],
         'command': command,
-        'path': cwd
-    })
+        'path': cwd,
+        'compiler': compiler,
+        'usedBundledTcc': used_bundled_tcc,
+    }
+    if warning:
+        response['warning'] = warning
+    if 'compile_stderr' in locals() and compile_stderr:
+        # Preserve compiler warnings (common with gcc/clang) without blocking run.
+        response['compilerStderr'] = compile_stderr
+    return jsonify(response)
 
 
 def call_external_ai_api(provider, api_key, prompt, code_context="", gateway_url="", model_name=""):
