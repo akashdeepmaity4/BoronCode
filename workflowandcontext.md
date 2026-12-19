@@ -1,8 +1,10 @@
 # Boron Code: Workflow and Technical Context
 
-![workflow and context](assets/boroncode.png)
+This document is to be treated as the working source of truth for the Boron Code project (along with documentation in AGENTS/ which has a more detailed raw functions and their uses/explainations). This file describes the runtime architecture, operational flow, and engineering assumptions behind the app rather than a marketing overview.
 
-This document is the working source of truth for the Boron Code project. It describes the runtime architecture, operational flow, and engineering assumptions behind the app rather than a marketing overview. Last reviewed against the current checkout on 2026-11-28 (`HEAD` = `7a82aba`, "stable"); updated the same day for the native terminal change.
+Basically, [readme.md](readme.md) is for plug-and-play usage, [workflowandcontext.md](workflowandcontext.md) is to (hopefully) understand the why and how of this repo, and the files in [AGENTS](AGENTS/) are pure logic and functions which explainations along with detailed notes on the workflow, pipeline, data handling; mainly serving as a hub of quick info for AI Coding tools.
+
+![workflow and context](assets/boroncode.png)
 
 ## Screenshots - Homepage, while in use, and AI Integration
 
@@ -15,6 +17,8 @@ This document is the working source of truth for the Boron Code project. It desc
 ![landing-alt](assets/light-mode.png)
 
 ### While Working - Editing Code
+
+![while-in-use](assets/while-working.png)
 
 
 ### AI Integration - Native Support for API as well as Local Models
@@ -29,78 +33,49 @@ This document is the working source of truth for the Boron Code project. It desc
 
 ## 1. Project purpose
 
-Boron Code is a lightweight local IDE/workspace environment that combines:
+- Boron Code is a local development workspace that brings together a project file tree, code editing, script execution, an operating-system terminal, and optional AI assistance. It is intended to keep common editing and run tasks in one small application, without acting as a remote service or an unrestricted file manager.
 
-
-The application is a Flask backend with a browser-based frontend and an optional pywebview desktop shell.
-
-The interface is a browser-based frontend backed by Flask. It can run in a normal browser for development, or inside a pywebview desktop window. Monaco provides the full editor when its CDN assets are available; bundled CodeJar and Prism provide an offline syntax-highlighted fallback. The backend is responsible for operations that need filesystem access, process launching, or provider requests, and applies path and input checks before doing them.
+- The browser-based interface is backed by Flask and can run either in a normal browser or inside a pywebview desktop window. Monaco provides the full editor when its CDN assets are available; bundled CodeJar and Prism provide an offline syntax-highlighted fallback. The backend handles filesystem access, process launching, and provider requests, applying path and input checks before those operations.
 
 ---
 
 ## 2. Runtime structure
 
-### Primary backend
+The major components are separated by responsibility: Flask handles trusted filesystem and process operations, the frontend handles interaction and presentation, and the optional desktop wrapper adds native dialogs and a desktop window. These boundaries are useful when tracing a feature end to end.
 
+The Flask application in `app/app.py` serves the pages and implements the file, workspace, execution, terminal, and AI endpoints. The UI starts in `templates/index.html`, which loads `static/js/main.js` and `static/css/style.css`; the AI Hub form lives in `templates/apiform.html`. Most browser behavior is coordinated by `static/js/main.js`, including editor state, file-tree rendering, pickers, menus, shortcuts, themes, saves, execution buttons, and AI interactions.
 
-### UI layer
-The major components are separated by responsibility rather than by a large framework. Flask owns trusted filesystem and process operations, the browser frontend owns interaction and presentation, and the optional desktop wrapper adds native dialogs and a desktop window. The files below are useful landmarks when tracing a feature end to end.
+The editor fallback is isolated in `static/js/fallback-editor.js`. It tries bundled CodeJar and Prism resources under `static/vendor/`, then offers a plain text editor if those assets also fail. Both editor implementations use the same adapter interface, allowing file and save workflows to continue without depending on which editor is active. The terminal request follows a similarly narrow boundary: the client sends the active file and opened folder as location hints, but Python chooses the working directory.
 
+The optional desktop wrapper, `launcher.py`, hosts Flask in pywebview and exposes `DesktopFileApi` for native dialogs and authorized file operations. Selected desktop paths are tracked by the bridge rather than treating arbitrary client-provided paths as trusted. The wrapper also supports `--boron-run-python <script>` for a frozen-build Python fallback.
 
-### Launch wrapper
-## 3. Startup and editor pipeline
-
-In browser/development mode, running `python app/app.py` starts Flask on port `5000` with debugging disabled. In desktop mode, `python launcher.py` creates the pywebview host and points it at that same Flask application. The backend's `WORKSPACE_ROOT` identifies the project root, and Flask serves the root-level `templates/` and `static/` directories from there.
-
-### Supporting files
-
-
-There is no `formatting.py`, `tests/` directory, or `PowerShell/` maintenance script in the tracked checkout. `.venv/`, `__pycache__/`, and ignored local scratch files may exist on disk but are not application source.
+For project orientation, `readme.md` covers installation and everyday use, `FAQs.md` answers common developer questions, and this document records architecture and assumptions. `requirements.txt` declares dependencies; screenshots live in `assets/`, while `.gitignore` excludes environments and build artifacts. The tracked checkout includes focused regression scripts in `reg-tests/`, but no `tests/` directory or general pytest suite, so FAQ item 10's `pytest -q` instruction is stale. There is no tracked `formatting.py` or `PowerShell/` maintenance script; `.venv/`, `__pycache__/`, and ignored scratch files are local artifacts, not application source.
 
 ---
 
-### How the pieces fit together
+## 3. Startup and editor pipeline (fallbacks and why)
 
-The Flask application in `app/app.py` is the central backend: it serves the pages and implements the file, workspace, execution, terminal, and AI endpoints. `app/__init__.py` is only a package marker. The frontend begins in `templates/index.html`, which provides the application shell and loads `static/js/main.js` and `static/css/style.css`. The AI Hub form is kept separately in `templates/apiform.html` so the main page and provider controls remain easier to maintain.
+In browser/development mode (always recommended to be used unless explict criteria arises which conflicts), `python app/app.py` starts Flask on port `5000` with debugging disabled. In desktop mode, `python launcher.py` points a pywebview window at that same Flask application. `WORKSPACE_ROOT` identifies the project root, and Flask serves the root-level `templates/` and `static/` directories.
 
-Most browser behavior lives in `static/js/main.js`: it coordinates editor state, file-tree rendering, pickers, menus, shortcuts, themes, saves, execution buttons, and the AI interface. The terminal request is intentionally a small bridge: the client supplies the active file and opened folder as location hints, while Python determines the working directory. When Monaco cannot load, `static/js/fallback-editor.js` tries the bundled CodeJar and Prism resources under `static/vendor/`; if those fail too, it presents a plain text editor through the same basic editor interface. This lets file and save workflows remain largely independent of which editor is active.
+The editor startup is designed to degrade gracefully. `templates/index.html` tries Monaco `0.45.0` from jsDelivr, unpkg, and cdnjs in sequence, with a 12-second timeout per CDN. It records loader state in `window.__monacoVsPath`, `window.__monacoLoadState`, and `window.__fallbackAssetUrls`, then emits a success or failure event. After page initialization, `main.js` calls `initMonaco()` and retries other CDN paths if `vs/editor/editor.main` fails.
 
-The optional desktop wrapper, `launcher.py`, hosts the Flask app in pywebview and exposes `DesktopFileApi` for native dialogs and authorized file operations. Selected desktop paths are tracked by the bridge instead of treating arbitrary client-provided paths as trusted. The wrapper also supports `--boron-run-python <script>` for the frozen-build fallback described below.
+### CDN stuff
 
-For orientation, `readme.md` covers installation and everyday use, `FAQs.md` answers common developer questions, and this document records the architecture and its assumptions. `requirements.txt` declares the Python dependencies; screenshots live in `assets/`, while `.gitignore` keeps environments, build output, and local artifacts out of source control. The current checkout has regression scripts in `reg-tests/`, but no `tests/` directory or general pytest suite; the `pytest -q` direction in FAQ item 10 is stale.
+- If all CDN attempts fail, `activateFallbackEditor()` switches to local CodeJar and Prism.js
+- A final `contenteditable` editor is available if the local assets cannot initialize, and status text distinguishes syntax-highlighted fallback from plain-text editing. 
+- Both implementations expose `getValue`, `setValue`, `setLanguage`, `setOptions`, `focus`, `selectAll`, and `dispose`, so cached text, dirty-state tracking, and debounced auto-save stay editor-agnostic.
 
-In browser/development mode, running `python app/app.py` starts Flask on port `5000` with debugging disabled. In desktop mode, `python launcher.py` creates the pywebview host and points it at that same Flask application. The backend's `WORKSPACE_ROOT` identifies the project root, and Flask serves the root-level `templates/` and `static/` directories from there.
-
-The editor startup is designed to degrade gracefully. `templates/index.html` attempts to load Monaco `0.45.0` from jsDelivr, unpkg, and cdnjs in sequence, allowing 12 seconds for each CDN. It records loader state in `window.__monacoVsPath`, `window.__monacoLoadState`, and `window.__fallbackAssetUrls`, then announces success or failure with a loader event. Once the page is ready, `main.js` initializes the UI and calls `initMonaco()`. Monaco itself is given the selected `vs` path and a 12-second loader timeout; if its editor module fails, the remaining CDN choices are retried.
-
-If every CDN attempt fails, `activateFallbackEditor()` switches to the local CodeJar/Prism implementation. A final plain `contenteditable` editor is available if those local assets cannot be initialized. The UI reports which fallback is active rather than silently implying full syntax support. Both editor implementations expose the same small adapter (`getValue`, `setValue`, `setLanguage`, `setOptions`, `focus`, `selectAll`, and `dispose`), so cached text, dirty-state tracking, and debounced auto-save do not need editor-specific logic.
-
-Theme selection is handled independently from editor selection. The supported body classes are `theme-light`, `theme-dark` (the default), and `theme-amoled`. On a theme change, `applyMonacoSyntaxTheme()` builds a Monaco theme for the current session: token colors are read from `--syntax-color-*`, while editor surfaces and controls use the active palette's `--bg-*`, `--text-*`, `--border-color`, `--menu-*`, and `--editor-selection*` values. User settings can override token colors and adjust font size, bold/italic styling, and line numbers. Markdown files also provide a preview toggle.
+Theme selection is also independent of editor selection. The supported body classes are `theme-light`, `theme-dark` (the default), and `theme-amoled`. On a theme change, `applyMonacoSyntaxTheme()` builds a Monaco theme using `--syntax-color-*` for tokens and `--bg-*`, `--text-*`, `--border-color`, `--menu-*`, and `--editor-selection*` for editor surfaces. Settings can override token colors, font size, bold/italic styling, and line-number visibility. Markdown files provide a preview toggle.
 
 ---
 
 ## 4. File and workspace workflow
 
-### Host-specific pickers
+The file workflow differs slightly by host because browser security and desktop integration provide different kinds of filesystem access. In a browser, the app prefers the File System Access API (`showOpenFilePicker`, `showDirectoryPicker`) and falls back to hidden `filePicker` / `folderPicker` inputs when that API is unavailable. In pywebview, native dialogs provide paths to `DesktopFileApi`; the bridge records those paths in a lock-protected authorized set and only permits operations on paths the user selected. Folder enumeration skips `.git` directories.
 
-- In the browser, the app prefers the File System Access API (`showOpenFilePicker`, `showDirectoryPicker`) and otherwise uses the hidden `filePicker` / `folderPicker` inputs.
-- In pywebview, native dialogs return paths that are added to a lock-protected authorized set in `DesktopFileApi`; folder enumeration skips `.git` directories. Only authorized paths can be read, written, or deleted through that bridge.
+For files inside the Flask workspace, the UI uses a small set of JSON routes. `GET /workspace-root` and `GET /list-workspace` establish and display the workspace; the latter lists one level and omits names beginning with `.git`. `POST /read-file` reads UTF-8 content, while `POST /save-file` writes it and can accept `old_path` for Save As or move-style saves. `POST /delete-file` removes a file, and `POST /create-folder` creates a folder. Before disk access, these routes check path containment and reject `.git` paths; failures are returned with explicit HTTP status codes. This separation keeps normal browser operations on the server while desktop-selected external files use the authorized pywebview bridge.
 
-### Flask workspace routes
-
-- `GET /workspace-root` returns the workspace root.
-- `GET /list-workspace` lists root entries one level deep and skips names starting with `.git`.
-- `POST /read-file` reads UTF-8 workspace files.
-- `POST /save-file` writes UTF-8 text and can remove a previous file named in `old_path` (Save As / move workflow).
-- `POST /delete-file` removes a workspace file.
-- `POST /create-folder` creates a child folder under the workspace root or a requested target directory.
-- Path containment and `.git` checks are applied before disk access; errors are returned as JSON with explicit status codes.
-
-### Client-side operations
-
-New file, new folder, open file/folder, save, Save As, Save Copy As, delete (for move workflows), auto-save, and collapsible tree rendering all live in `static/js/main.js`. Browser-backed workspace operations go through Flask; externally selected desktop files go through the pywebview bridge.
-
-### Keyboard bindings
+The client-side operations—new file/folder, opening, saving, Save As, Save Copy As, auto-save, move-related deletion, and collapsible tree rendering—are coordinated in `static/js/main.js`. The main shortcuts are listed here as a quick reference; the File menu additionally exposes Close Window (`Alt + F4`) and Exit (`Ctrl + Q`), which are menu actions rather than global key handlers.
 
 | Shortcut | Action |
 | --- | --- |
@@ -113,41 +88,37 @@ New file, new folder, open file/folder, save, Save As, Save Copy As, delete (for
 | `Ctrl + Z` / `Ctrl + Y` | Undo / redo |
 | `Ctrl + X` / `Ctrl + C` / `Ctrl + V` / `Ctrl + A` | Clipboard and select-all actions |
 | `Ctrl + Shift + V` | Markdown preview (when applicable) |
-| ``Ctrl + ` `` | Launch the native OS terminal in the opened project root, then the active file's folder, or temp if nothing is open |
+| ``Ctrl + ` `` | Open a native terminal in the project root, active file's folder, or temporary directory |
 | `Ctrl + P` | Print window |
-
-The File menu also exposes Close Window (`Alt + F4`) and Exit (`Ctrl + Q`) items; those are menu actions, not global keydown handlers in `main.js`.
 
 ---
 
 ## 5. Code execution and terminal flow
 
-- `POST /run-file` resolves the path with `resolve_runnable_path()` (workspace-relative or an absolute path the user explicitly opened). Python, JavaScript, and shell scripts run with `subprocess.run(..., shell=False)`, captured output, and a 15-second timeout. C files use the shared TinyCC native-terminal handler used by `POST /run-c-in-terminal`.
-- `find_interpreter()` searches `PATH` first, then common install locations: Python (`python`/`python3`/`py` plus standard, Anaconda/Miniconda/Miniforge/Mambaforge, and Homebrew paths), JavaScript (`node`/`nodejs` plus Node/nvm paths), and shell (`bash` plus Git Bash paths). Windows Store `WindowsApps` stubs are skipped.
-- Python runs with the discovered user interpreter. If none is found, a frozen PyInstaller build re-launches the bundled runtime via `launcher.py --boron-run-python <script>`; a source build falls back to `sys.executable`. Both fallbacks return a user-visible warning.
-- Non-Python runtimes have no bundled fallback. If none is found, the route returns `status: interpreter-missing` with `no <language> interpreter found on drive`, which the frontend shows through the existing `showStatus(..., 'warn')` message box.
-- `POST /launch-native-terminal` is the only terminal route. The frontend sends only its current state (`activePath` and `folderPath`); Python's `resolve_terminal_cwd()` decides the directory. No shell command text is accepted from the client.
-- If `folderPath` points at an existing directory, that opened project root is used first. `activePath` is the next candidate: a file uses its parent directory and a directory uses that directory. Missing, invalid, or `.git` paths are skipped. If neither is usable, Python falls back to `tempfile.gettempdir()`.
-- Windows uses `wt.exe --startingDirectory <cwd>`, macOS uses `open -a Terminal <cwd>`, and Linux uses `x-terminal-emulator` with `cwd=<resolved directory>` and `shell=False`.
-- The old `/open-terminal` route, Git Bash/CMD resolution chain, and clipboard/paste command preparation have been removed. The JSON reply includes the resolved `path` and a `usedTemp` flag.
+Running code and opening a shell are separate workflows. `POST /run-file` validates a workspace-relative path (or an absolute path the user explicitly opened) through `resolve_runnable_path()`. Python, JavaScript, and shell scripts are launched with argument lists and `shell=False`, with output captured and a 15-second timeout. C files use the shared TinyCC native-terminal handler also used by `POST /run-c-in-terminal`.
+
+Before launching an interpreted file, `find_interpreter()` checks `PATH` and then common installation locations. It recognizes Python commands (`python`, `python3`, `py`), JavaScript (`node`, `nodejs`), and shell (`bash`), while skipping Windows Store `WindowsApps` shims. Python has a fallback when discovery fails: frozen builds can re-enter through `launcher.py --boron-run-python <script>`, while source builds use `sys.executable`; either case returns a warning so the user knows which runtime was selected. JavaScript and shell have no bundled runtime fallback. If one is unavailable, the route reports `status: interpreter-missing` and the frontend displays the warning.
+
+The native terminal uses a location-only request rather than accepting a command from the client. `POST /launch-native-terminal` receives `activePath` and `folderPath`, then Python's `resolve_terminal_cwd()` chooses the working directory. An existing opened folder takes priority; otherwise an active directory or the parent of an active file is used. Invalid or `.git` locations are ignored, and if no usable location remains, the process starts in `tempfile.gettempdir()`. Platform launch commands use `wt.exe --startingDirectory <cwd>` on Windows, `open -a Terminal <cwd>` on macOS, and `x-terminal-emulator` on Linux, always with `shell=False`. The JSON response includes the resolved `path` and a `usedTemp` flag. The older `/open-terminal` route and command-copy/paste approach have been removed.
 
 ---
 
 ## 6. AI workflow
 
-- The AI Hub (`templates/apiform.html`) exposes external providers (Gemini, Grok, ChatGPT, Claude, DeepSeek, Mistral, Cohere, Perplexity, OpenRouter, Custom API Gateway) and a local-model section with gateway URL, model path, browse, model search ("Enlighten Me"), and a setup guide.
-- `POST /api/verify-external-api` validates provider/key or custom gateway requirements and performs a live test request.
-- `POST /api/verify-local-model` validates the supplied model path or gateway URL shape and returns a model name; it does **not** probe a gateway.
-- `POST /api/search-local-models` filters submitted file paths and can scan supplied folders for `.gguf`, `.bin`, `.safetensors`, `.onnx`, `.pth`, and `.pt` files.
-- `POST /api/ai-chat` routes to `call_external_ai_api()` for custom gateways or when an API key is present (unless the provider label contains `local`), otherwise to `call_local_ai_model()`. The current editor contents are sent as `codeContext`.
-- `call_local_ai_model()` probes a supplied gateway plus common localhost ports (11434, 1234, 8080, 8081, 8000, 3000) using `/api/generate`, `/v1/chat/completions`, and `/chat/completions`. If no server answers but a model file exists, it returns a structured "Loaded" notice; otherwise it returns a structured connection error instead of crashing.
-- HTTP failures are converted to JSON errors; the chat popup renders replies or error messages in the floating AI window.
+The AI Hub in `templates/apiform.html` supports hosted providers, custom API gateways, and connections to local model servers. It collects the relevant provider, key, model name, gateway URL, or model path, and provides browsing, model search ("Enlighten Me"), and setup guidance. These are configuration choices; the app does not download or launch a local model for the user.
+
+Verification and chat use separate endpoints because checking configuration is not the same as sending a conversation. `POST /api/verify-external-api` validates the provider and its key or custom-gateway requirements, then sends a test request. `POST /api/verify-local-model` checks the shape of the supplied path or gateway URL and returns a model name; it does not probe the gateway. `POST /api/search-local-models` filters submitted paths and can scan supplied folders for `.gguf`, `.bin`, `.safetensors`, `.onnx`, `.pth`, and `.pt` files.
+
+For chat, `POST /api/ai-chat` sends the current editor contents as `codeContext`. Custom gateways and requests with an API key use `call_external_ai_api()`; otherwise the request is routed to `call_local_ai_model()` unless the provider label explicitly indicates a local provider. The local adapter probes a supplied gateway and common local ports (`11434`, `1234`, `8080`, `8081`, `8000`, and `3000`) using `/api/generate`, `/v1/chat/completions`, and `/chat/completions`. If no service responds, it returns a structured connection message rather than crashing. HTTP failures are also translated into JSON errors for display in the floating chat window.
 
 ---
 
 ## 7. Security model
 
-The backend is intentionally defensive.
+The backend is intentionally defensive (and restricted). The key principles are: 
+1. resolve filesystem locations before touching disk
+1. Distinguish explicitly selected desktop files from arbitrary client input, and 
+1. avoid interpreting file paths as shell commands.
 
 ### Path restrictions
 
@@ -171,66 +142,39 @@ The backend is intentionally defensive.
 
 ## 8. Gateway and provider normalization
 
-### URL normalization rules
+Gateway URLs can be entered in several common forms, so the backend normalizes them before building a request. A missing scheme is filled with `http://`, trailing slashes are removed, and endpoint suffixes such as `/chat/completions` or `/api/generate` are reduced to a base URL. A base ending in `/v1` is preserved, since that affects the final route. The OpenAI-compatible endpoint is then built as `/v1/chat/completions` for a base URL or `/chat/completions` when the base already ends in `/v1`; a complete chat-completions URL remains intact. This accommodates entries such as `localhost:1234/v1/`, `https://example.com/base/`, and `https://api.example.com/chat/completions`.
 
-- Missing scheme is auto-filled with `http://`.
-- Trailing slashes are stripped.
-- `/chat/completions` and `/api/generate` suffixes are stripped back to a base gateway root; a base ending in `/v1` is preserved as-is.
-- The final OpenAI-compatible endpoint is built as `/v1/chat/completions` for a base URL, or `/chat/completions` when the base already ends in `/v1`. Already-complete chat-completions URLs are left intact.
-
-This supports gateway shapes such as `localhost:1234/v1/`, `https://example.com/base/`, and `https://api.example.com/chat/completions`.
-
-### Provider routing logic
-
-- `custom`, `gateway`, and unrecognized provider labels are treated as a single custom route and require a gateway URL.
-- Non-custom providers require a valid API key; verification rejects keys shorter than five characters.
-- Known providers use vendor-specific endpoints and payload/response extraction, including Gemini model fallback, Anthropic messages, Cohere chat, and OpenAI-compatible providers.
+Provider routing follows the same normalization principle: `custom`, `gateway`, and unrecognized labels use the custom route and require a gateway URL. Known providers use their vendor-specific request and response formats, including Gemini model fallback, Anthropic messages, Cohere chat, and OpenAI-compatible APIs. Non-custom providers require a valid API key; verification rejects keys shorter than five characters.
 
 ---
 
 ## 9. Testing and verification status
 
-There is no `tests/` directory or automated pytest suite in this checkout. `FAQs.md` item 10 still refers to running `pytest -q`; that instruction is stale for the current tree.
+1. The checkout has focused regression scripts in `reg-tests/`, but no `tests/` directory or general pytest suite. FAQ item 10's `pytest -q` instruction is stale. For changes to gateway, path, or execution behavior, manual checks or temporary mocked-network checks are currently the practical verification approach.
 
-Before relying on changes to gateway, path, or execution handling, verify behavior manually or with temporary mocked-network checks:
+1. A useful smoke-test pass is to launch with `python app/app.py` and open `http://localhost:5000/`; open, edit, save, and reread a workspace file; and verify the editor's CDN, CodeJar/Prism, and plain-text fallback paths. For AI changes, test gateway normalization with a `/v1` base, a bare host, and a complete `/chat/completions` URL, as well as provider verification for both missing credentials and a gateway-only custom configuration. 
 
-1. Start with `python app/app.py` and load `http://localhost:5000/`.
-2. Open a workspace file, edit it, save it, and confirm `/read-file` returns the saved content.
-3. Confirm Monaco loads, then simulate CDN failure to confirm the CodeJar/Prism fallback and plain-text fallback.
-4. Verify custom gateway normalization with `localhost:1234/v1`, a bare host, and a full `/chat/completions` URL.
-5. Verify `verify-external-api` rejects missing keys for known providers but accepts a gateway-only custom provider.
-6. Run a small `.py` file and confirm output plus the 15-second timeout path.
-7. Confirm ``Ctrl + ` `` calls only `/launch-native-terminal`; with an open folder and a nested active file, verify `subprocess.Popen` receives the folder root, and with no selection, verify it receives the system temp directory.
-
-The historical regression pattern was to validate real behavior with mocked network calls rather than mock-only assertions.
+1. For execution, run a small `.py` file and check normal output and the 15-second timeout. For terminal changes, confirm ``Ctrl + ` `` calls only `/launch-native-terminal`, uses an opened folder in preference to a nested file, and selects the system temporary directory when nothing is open. Historically, behavior-oriented checks with mocked network calls have been more useful than assertion-only mocks.
 
 ---
 
-## 10. Operational notes for contributors
+## 10. Operational notes for contributors 
 
-When changing backend logic:
+Backend changes should preserve the security and integration contracts: 
+1. normalize provider names and gateway URLs before routing, retain workspace containment checks, and return explicit JSON status codes from route handlers. 
+2. Frontend changes should update both sides of any endpoint contract, keep UI actions consistent with server-side validation, and exercise the custom-gateway and offline-editor cases rather than only the default happy path.
 
-- keep provider names normalized before routing
-- preserve workspace containment checks
-- normalize gateway URLs before outbound HTTP calls
-- ensure all route handlers return JSON with explicit status codes
+For logic-only refactors:
+1. preserve template IDs/classes and rendered structure, CSS, route names and methods, JSON request/response shapes, status codes/messages, keyboard shortcuts, host-specific file workflows, provider routing, path restrictions, subprocess arguments/timeouts, and error handling. 
 
-When changing frontend logic:
-
-- update the endpoint contract in the frontend and backend together
-- keep UI actions aligned with server-side sanitization rules
-- test custom gateway and offline-editor paths, not only default cloud providers
-
-For logic-only refactors, preserve template IDs/classes and rendered structure, CSS, route names and methods, JSON request/response shapes, status codes/messages, keyboard shortcuts, host-specific file workflows, provider routing, path restrictions, subprocess arguments/timeouts, and error handling. No dependency, wrapper, build pipeline, or technology change is implied by that constraint.
+> NOTE: These constraints do not imply a dependency, wrapper, build-pipeline, or technology change.
 
 ---
 
 ## 11. Known design constraints
 
-- The app assumes a local workspace root and does not allow arbitrary filesystem access.
-- Custom gateways must use OpenAI-compatible conventions or equivalent response parsing logic.
-- Local models are not launched by the app; an external local server must already be running.
-- The terminal startup path is conservative and does not silently execute user-provided commands.
-- AI provider execution is not open-ended; it uses an allowlist and explicit fallback logic.
-
-These constraints keep the app predictable, secure, and easy to maintain in a local-development environment.
+- Boron Code assumes a local workspace root and does NOT provide unrestricted filesystem access. 
+- Custom gateways need to follow OpenAI-compatible conventions or a response shape the backend can parse. 
+- Local model files are not started by the app; a compatible external local server must already be running. 
+- Terminal startup is deliberately conservative and does not execute client-supplied command text. 
+- AI requests are routed through known providers or the explicit custom-gateway path rather than arbitrary open-ended execution.

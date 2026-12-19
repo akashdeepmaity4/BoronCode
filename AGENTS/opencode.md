@@ -1,9 +1,11 @@
 # BoronCode Repo Map (for quick small changes)
 
 This file is a detailed working map of the codebase so small fixes can be made without re-crawling the whole repo.
-It is intentionally factual and code-oriented. **No secrets/keys are stored here.**
+It is intentionally factual and code-oriented. **No secrets/keys shall be stored here.**
 
-[workflow and architecture](../assets/boroncode.png)
+![workflow and architecture](../assets/boroncode.png)
+
+> IMPORTANT NOTE FOR AI AGENTS - do NOT read the png or svg file of the other diagram, refer to [this mermaid file](../assets/boroncode.md).
 
 ## 1) What this app is
 - **BoronCode**: lightweight code editor with a Monaco-based editor UI, local file operations, a project tree, native file watching, run/terminal helpers, and an optional AI chat panel.
