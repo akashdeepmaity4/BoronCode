@@ -1,5 +1,7 @@
 # Boron Code: Workflow and Technical Context
 
+![workflow and context](assets/boroncode.png)
+
 This document is the working source of truth for the Boron Code project. It describes the runtime architecture, operational flow, and engineering assumptions behind the app rather than a marketing overview. Last reviewed against the current checkout on 2026-11-28 (`HEAD` = `7a82aba`, "stable"); updated the same day for the native terminal change.
 
 ## Screenshots - Homepage, while in use, and AI Integration
@@ -14,7 +16,6 @@ This document is the working source of truth for the Boron Code project. It desc
 
 ### While Working - Editing Code
 
-![while-in-use](assets/while-working.png)
 
 ### AI Integration - Native Support for API as well as Local Models
 
@@ -30,14 +31,10 @@ This document is the working source of truth for the Boron Code project. It desc
 
 Boron Code is a lightweight local IDE/workspace environment that combines:
 
-- workspace browsing and file management
-- code editing with Monaco editor and an offline editor fallback
-- code execution for local scripts
-- shell access via the operating system terminal
-- AI assistant integration through either cloud providers or custom/local gateways
-- safe path handling for files and model locations
 
 The application is a Flask backend with a browser-based frontend and an optional pywebview desktop shell.
+
+The interface is a browser-based frontend backed by Flask. It can run in a normal browser for development, or inside a pywebview desktop window. Monaco provides the full editor when its CDN assets are available; bundled CodeJar and Prism provide an offline syntax-highlighted fallback. The backend is responsible for operations that need filesystem access, process launching, or provider requests, and applies path and input checks before doing them.
 
 ---
 
@@ -45,42 +42,40 @@ The application is a Flask backend with a browser-based frontend and an optional
 
 ### Primary backend
 
-- `app/app.py` contains the Flask app, every HTTP route, path validation helpers, AI provider adapters, native terminal launch logic, and file execution logic.
-- `app/__init__.py` is empty.
 
 ### UI layer
+The major components are separated by responsibility rather than by a large framework. Flask owns trusted filesystem and process operations, the browser frontend owns interaction and presentation, and the optional desktop wrapper adds native dialogs and a desktop window. The files below are useful landmarks when tracing a feature end to end.
 
-- `templates/index.html` defines the menu bar, sidebar/file-tree mount, editor header, editor container, AI Hub overlay mount, and AI chat popup. It includes `templates/apiform.html`, loads `static/js/main.js` and `static/css/style.css`, and contains the inline Monaco CDN loader.
-- `templates/apiform.html` is the AI Hub fragment: external provider selection, gateway URL, model name, API key, local model path/gateway, model search, and setup guide.
-- `static/js/main.js` owns client state and event wiring: editor initialization, file/folder pickers, indented tree rendering, menus, shortcuts, themes/settings, run/save actions, a thin terminal-launch bridge that reports active file/folder paths, AI setup, and chat.
-- `static/js/fallback-editor.js` exports `createFallbackEditor()`. It dynamically loads the bundled CodeJar + Prism assets and maps Monaco language IDs to Prism languages; if that setup fails it returns a plain `contenteditable` text editor with the same adapter API.
-- `static/vendor/codejar/` and `static/vendor/prism/` are bundled offline editor assets (CodeJar, Prism bundle, and `monaco-prism-map.json`).
-- `static/css/style.css` defines the IDE layout, menus, overlays, themes, syntax colors, and responsive presentation.
 
 ### Launch wrapper
+## 3. Startup and editor pipeline
 
-- `launcher.py` starts the Flask app inside a pywebview window. It exposes `DesktopFileApi` for native file/folder dialogs and authorized-path read/write/delete operations; the folder dialog returns both a display name and the selected root path so the terminal can open there. It also handles `--boron-run-python <script>` for frozen-build Python execution fallback.
+In browser/development mode, running `python app/app.py` starts Flask on port `5000` with debugging disabled. In desktop mode, `python launcher.py` creates the pywebview host and points it at that same Flask application. The backend's `WORKSPACE_ROOT` identifies the project root, and Flask serves the root-level `templates/` and `static/` directories from there.
 
 ### Supporting files
 
-- `requirements.txt` declares Flask, pywebview, and PyInstaller.
-- `readme.md` is the user-facing install/use/shortcut overview; `FAQs.md` is the developer FAQ; `workflowandcontext.md` is this architecture record; `LICENSE` is MIT; `.gitignore` excludes environments, binaries, caches, and local artifacts.
-- `assets/` holds the five README/workflow screenshots.
 
 There is no `formatting.py`, `tests/` directory, or `PowerShell/` maintenance script in the tracked checkout. `.venv/`, `__pycache__/`, and ignored local scratch files may exist on disk but are not application source.
 
 ---
 
-## 3. Startup and editor pipeline
+### How the pieces fit together
 
-- Browser mode: `python app/app.py` serves on port 5000 with `debug=False`. Desktop mode: `python launcher.py` starts Flask through pywebview.
-- `WORKSPACE_ROOT` is the repository root; Flask uses the root `templates/` and `static/` directories.
-- `templates/index.html` loads Monaco `0.45.0` loader scripts from jsDelivr, unpkg, and cdnjs in order, with a 12-second timeout per CDN. It sets `window.__monacoVsPath`, `window.__monacoLoadState`, and `window.__fallbackAssetUrls`, and dispatches `monaco-loader-ready` or `monaco-loader-failed`.
-- On `DOMContentLoaded`, `main.js` wires the UI, then `initMonaco()` starts Monaco using `require.config({ paths: { vs: ... }, waitSeconds: 12 })`. If `vs/editor/editor.main` fails, it retries the other CDN paths.
-- If all Monaco paths fail, `activateFallbackEditor()` imports `static/js/fallback-editor.js`, which loads bundled CodeJar + Prism and the language map. If that also fails, it falls back to a plain text editor. Status messages distinguish "offline syntax editor" from "plain text editing".
-- Both editors are normalized behind an adapter with `getValue`, `setValue`, `setLanguage`, `setOptions`, `focus`, `selectAll`, and `dispose`. Client state (`editorTextCache`, dirty flag, debounced auto-save) is editor-agnostic.
-- Themes are `theme-light`, `theme-dark` (default), and `theme-amoled`. Dark uses the darker palette that was previously offered as a separate option, so it is slightly darker than before.
-- `applyMonacoSyntaxTheme()` builds a session Monaco theme on every theme change: token colors come from the active theme's `--syntax-color-*` variables, and editor chrome (`editor.background`, gutter, line numbers, line highlight, selection, cursor, indent guides, widgets, and suggestions) comes from the active theme's `--bg-*`, `--text-*`, `--border-color`, `--menu-*`, and `--editor-selection*` variables. Settings allow per-token syntax colors (applied on `body` so they still override theme defaults), font size, bold, italic, and line-number toggling. Markdown files get a preview toggle.
+The Flask application in `app/app.py` is the central backend: it serves the pages and implements the file, workspace, execution, terminal, and AI endpoints. `app/__init__.py` is only a package marker. The frontend begins in `templates/index.html`, which provides the application shell and loads `static/js/main.js` and `static/css/style.css`. The AI Hub form is kept separately in `templates/apiform.html` so the main page and provider controls remain easier to maintain.
+
+Most browser behavior lives in `static/js/main.js`: it coordinates editor state, file-tree rendering, pickers, menus, shortcuts, themes, saves, execution buttons, and the AI interface. The terminal request is intentionally a small bridge: the client supplies the active file and opened folder as location hints, while Python determines the working directory. When Monaco cannot load, `static/js/fallback-editor.js` tries the bundled CodeJar and Prism resources under `static/vendor/`; if those fail too, it presents a plain text editor through the same basic editor interface. This lets file and save workflows remain largely independent of which editor is active.
+
+The optional desktop wrapper, `launcher.py`, hosts the Flask app in pywebview and exposes `DesktopFileApi` for native dialogs and authorized file operations. Selected desktop paths are tracked by the bridge instead of treating arbitrary client-provided paths as trusted. The wrapper also supports `--boron-run-python <script>` for the frozen-build fallback described below.
+
+For orientation, `readme.md` covers installation and everyday use, `FAQs.md` answers common developer questions, and this document records the architecture and its assumptions. `requirements.txt` declares the Python dependencies; screenshots live in `assets/`, while `.gitignore` keeps environments, build output, and local artifacts out of source control. The current checkout has regression scripts in `reg-tests/`, but no `tests/` directory or general pytest suite; the `pytest -q` direction in FAQ item 10 is stale.
+
+In browser/development mode, running `python app/app.py` starts Flask on port `5000` with debugging disabled. In desktop mode, `python launcher.py` creates the pywebview host and points it at that same Flask application. The backend's `WORKSPACE_ROOT` identifies the project root, and Flask serves the root-level `templates/` and `static/` directories from there.
+
+The editor startup is designed to degrade gracefully. `templates/index.html` attempts to load Monaco `0.45.0` from jsDelivr, unpkg, and cdnjs in sequence, allowing 12 seconds for each CDN. It records loader state in `window.__monacoVsPath`, `window.__monacoLoadState`, and `window.__fallbackAssetUrls`, then announces success or failure with a loader event. Once the page is ready, `main.js` initializes the UI and calls `initMonaco()`. Monaco itself is given the selected `vs` path and a 12-second loader timeout; if its editor module fails, the remaining CDN choices are retried.
+
+If every CDN attempt fails, `activateFallbackEditor()` switches to the local CodeJar/Prism implementation. A final plain `contenteditable` editor is available if those local assets cannot be initialized. The UI reports which fallback is active rather than silently implying full syntax support. Both editor implementations expose the same small adapter (`getValue`, `setValue`, `setLanguage`, `setOptions`, `focus`, `selectAll`, and `dispose`), so cached text, dirty-state tracking, and debounced auto-save do not need editor-specific logic.
+
+Theme selection is handled independently from editor selection. The supported body classes are `theme-light`, `theme-dark` (the default), and `theme-amoled`. On a theme change, `applyMonacoSyntaxTheme()` builds a Monaco theme for the current session: token colors are read from `--syntax-color-*`, while editor surfaces and controls use the active palette's `--bg-*`, `--text-*`, `--border-color`, `--menu-*`, and `--editor-selection*` values. User settings can override token colors and adjust font size, bold/italic styling, and line numbers. Markdown files also provide a preview toggle.
 
 ---
 
