@@ -64,6 +64,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const folderPicker = el('folderPicker');
   const treeView = el('treeView');
   const explorerContextMenu = el('explorerContextMenu');
+  const sidebarResizer = el('sidebarResizer');
 
   const fileMenuBtn = el('file-menu-btn');
   const fileDropdown = el('file-dropdown');
@@ -88,6 +89,171 @@ document.addEventListener('DOMContentLoaded', () => {
   const fontSizeInput = el('fontSizeInput');
   const applyFontSizeBtn = el('applyFontSizeBtn');
   const boldToggle = el('boldToggle');
+  const italicToggle = el('italicToggle');
+
+  // ---- Persisted UI preferences ----
+  const THEME_STORAGE_KEY = 'boron.theme';
+  const SYNTAX_COLORS_STORAGE_KEY = 'boron.syntaxColors';
+  const FONT_SETTINGS_STORAGE_KEY = 'boron.fontSettings';
+  const SIDEBAR_WIDTH_KEY = 'boron.sidebar.width';
+  const SIDEBAR_DEFAULT_WIDTH = 240;
+  const SIDEBAR_MIN_WIDTH = 160;
+
+  function clampSidebarWidth(width) {
+    const max = Math.min(800, Math.floor(window.innerWidth * 0.7));
+    return Math.max(SIDEBAR_MIN_WIDTH, Math.min(max, width));
+  }
+
+  function applySidebarWidth(width, persist) {
+    if (!sidebar) return;
+    const next = clampSidebarWidth(width);
+    sidebar.style.width = next + 'px';
+    if (persist) {
+      try { localStorage.setItem(SIDEBAR_WIDTH_KEY, String(next)); } catch (err) {}
+    }
+  }
+
+  function restoreSidebarWidth() {
+    try {
+      const raw = localStorage.getItem(SIDEBAR_WIDTH_KEY);
+      const width = parseInt(raw || '', 10);
+      if (Number.isFinite(width)) applySidebarWidth(width, false);
+    } catch (err) {}
+  }
+
+  function initSidebarResize() {
+    if (!sidebar || !sidebarResizer) return;
+
+    let dragging = false;
+    let startX = 0;
+    let startWidth = SIDEBAR_DEFAULT_WIDTH;
+
+    const finishDrag = (event) => {
+      if (!dragging) return;
+      dragging = false;
+      document.body.classList.remove('sidebar-resizing');
+      if (event && sidebarResizer.releasePointerCapture) {
+        try { sidebarResizer.releasePointerCapture(event.pointerId); } catch (err) {}
+      }
+      const width = parseInt(sidebar.style.width || '', 10);
+      if (Number.isFinite(width)) {
+        try { localStorage.setItem(SIDEBAR_WIDTH_KEY, String(clampSidebarWidth(width))); } catch (err) {}
+      }
+    };
+
+    sidebarResizer.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0 || sidebar.classList.contains('collapsed')) return;
+      dragging = true;
+      startX = event.clientX;
+      startWidth = sidebar.getBoundingClientRect().width;
+      document.body.classList.add('sidebar-resizing');
+      if (sidebarResizer.setPointerCapture) {
+        try { sidebarResizer.setPointerCapture(event.pointerId); } catch (err) {}
+      }
+      event.preventDefault();
+    });
+
+    sidebarResizer.addEventListener('pointermove', (event) => {
+      if (!dragging) return;
+      applySidebarWidth(startWidth + (event.clientX - startX), false);
+    });
+
+    sidebarResizer.addEventListener('pointerup', finishDrag);
+    sidebarResizer.addEventListener('pointercancel', finishDrag);
+
+    sidebarResizer.addEventListener('dblclick', () => {
+      if (sidebar.classList.contains('collapsed')) return;
+      applySidebarWidth(SIDEBAR_DEFAULT_WIDTH, true);
+    });
+
+    window.addEventListener('resize', () => {
+      if (sidebar.classList.contains('collapsed')) return;
+      const width = parseInt(sidebar.style.width || '', 10);
+      if (Number.isFinite(width)) applySidebarWidth(width, false);
+    });
+  }
+
+  function saveThemePreference(themeClass) {
+    try { localStorage.setItem(THEME_STORAGE_KEY, themeClass); } catch (err) {}
+  }
+
+  function restoreThemePreference() {
+    try {
+      const saved = localStorage.getItem(THEME_STORAGE_KEY);
+      if (['theme-light', 'theme-dark', 'theme-amoled'].includes(saved)) {
+        setTheme(saved);
+        return true;
+      }
+    } catch (err) {}
+    return false;
+  }
+
+  function saveSyntaxColorsPreference(colors) {
+    try { localStorage.setItem(SYNTAX_COLORS_STORAGE_KEY, JSON.stringify(colors)); } catch (err) {}
+  }
+
+  function restoreSyntaxColorsPreference() {
+    try {
+      const raw = localStorage.getItem(SYNTAX_COLORS_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return;
+      const base = readSyntaxColorsFromCss();
+      const colors = { ...base };
+      let found = false;
+      Object.keys(syntaxTokenRules).forEach((key) => {
+        if (typeof parsed[key] === 'string' && parsed[key].trim()) {
+          colors[key] = parsed[key];
+          found = true;
+        }
+      });
+      if (!found) return;
+      appliedSyntaxColors = colors;
+      applySyntaxColorVariables(appliedSyntaxColors);
+      syntaxColorInputs.forEach(input => {
+        const color = appliedSyntaxColors[input.dataset.syntaxColor];
+        if (color) input.value = color;
+      });
+    } catch (err) {}
+  }
+
+  function getFontSettingsFromControls() {
+    const parsedSize = parseInt((fontSizeInput && fontSizeInput.value) || '14', 10);
+    return {
+      fontSize: Number.isFinite(parsedSize) ? Math.min(72, Math.max(8, parsedSize)) : 14,
+      bold: Boolean(boldToggle && boldToggle.checked),
+      italic: Boolean(italicToggle && italicToggle.checked),
+    };
+  }
+
+  function saveFontSettingsPreference() {
+    try { localStorage.setItem(FONT_SETTINGS_STORAGE_KEY, JSON.stringify(getFontSettingsFromControls())); } catch (err) {}
+  }
+
+  function applyMonacoFontSettings() {
+    if (!monacoEditor || !isMonacoReady) return;
+    const settings = getFontSettingsFromControls();
+    monacoEditor.updateOptions({
+      fontSize: settings.fontSize,
+      fontWeight: settings.bold ? 'bold' : 'normal',
+      fontStyle: settings.italic ? 'italic' : 'normal',
+    });
+  }
+
+  function restoreFontSettingsPreference() {
+    try {
+      const raw = localStorage.getItem(FONT_SETTINGS_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return;
+      if (fontSizeInput && Number.isFinite(Number(parsed.fontSize))) {
+        const size = Math.min(72, Math.max(8, parseInt(parsed.fontSize, 10)));
+        fontSizeInput.value = String(size);
+      }
+      if (boldToggle && typeof parsed.bold === 'boolean') boldToggle.checked = parsed.bold;
+      if (italicToggle && typeof parsed.italic === 'boolean') italicToggle.checked = parsed.italic;
+    } catch (err) {}
+  }
 
   const syntaxTokenRules = {
     default: [''],
@@ -511,7 +677,9 @@ document.addEventListener('DOMContentLoaded', () => {
             language,
             theme: isLight ? 'vs' : 'vs-dark',
             automaticLayout: true,
-            fontSize: 14,
+            fontSize: getFontSettingsFromControls().fontSize,
+            fontWeight: boldToggle && boldToggle.checked ? 'bold' : 'normal',
+            fontStyle: italicToggle && italicToggle.checked ? 'italic' : 'normal',
             minimap: { enabled: true },
             scrollBeyondLastLine: true,
             renderWhitespace: 'selection',
@@ -603,7 +771,6 @@ document.addEventListener('DOMContentLoaded', () => {
       fontSize: size >= 8 && size <= 72 ? size : 14,
       fontWeight: boldToggle && boldToggle.checked ? 'bold' : 'normal',
     };
-    const italicToggle = el('italicToggle');
     options.fontStyle = italicToggle && italicToggle.checked ? 'italic' : 'normal';
     fallbackEditor.setOptions(options);
   }
@@ -644,6 +811,17 @@ document.addEventListener('DOMContentLoaded', () => {
     else if (isFallbackReady && fallbackEditor) fallbackEditor.focus();
   }
 
+  // Restore user preferences before the editor is created so theme,
+  // highlight, and font settings apply to the initial editor instance.
+  const hadSavedTheme = restoreThemePreference();
+  restoreSyntaxColorsPreference();
+  if (!hadSavedTheme || !appliedSyntaxColors) syncSyntaxColorInputsFromCss();
+  restoreFontSettingsPreference();
+  restoreSidebarWidth();
+  initSidebarResize();
+  // Register before Monaco so menu keys are handled even when the editor
+  // installs its own global key listeners.
+  window.addEventListener('keydown', handleMenuKeyboard, true);
   initMonaco();
 
   function handleNewFileShortcut() {
@@ -1184,6 +1362,7 @@ document.addEventListener('DOMContentLoaded', () => {
         item.setAttribute('aria-checked', String(item.dataset.theme === themeClass));
       });
     }
+    saveThemePreference(themeClass);
     if (!appliedSyntaxColors) syncSyntaxColorInputsFromCss();
     applyMonacoSyntaxTheme();
   }
@@ -1561,25 +1740,173 @@ document.addEventListener('DOMContentLoaded', () => {
     showStatus('Downloaded copy: ' + cleanName);
   }
 
+  let activeMenuContainer = null;
+  let menuOpenedByHover = false;
+
+  function menuContainers() {
+    return Array.from(document.querySelectorAll('.app-header .menu-dropdown-container[data-menu]'));
+  }
+
+  function dropdownItems(dropdown) {
+    return Array.from(dropdown.querySelectorAll('.dropdown-item:not(.disabled):not([aria-disabled="true"])'));
+  }
+
+  function clearMenuHighlights() {
+    document.querySelectorAll('.app-dropdown-menu .dropdown-item.menu-keyboard-active').forEach(item => {
+      item.classList.remove('menu-keyboard-active');
+    });
+  }
+
   function closeAllDropdowns() {
     document.querySelectorAll('.app-dropdown-menu').forEach(m => m.classList.add('hidden'));
     document.querySelectorAll('.menu-dropdown-container').forEach(c => c.classList.remove('active'));
     document.querySelectorAll('.menu-item[aria-expanded]').forEach(btn => btn.setAttribute('aria-expanded', 'false'));
+    clearMenuHighlights();
+    activeMenuContainer = null;
+    menuOpenedByHover = false;
     if (fontSettingsPanel) fontSettingsPanel.classList.add('hidden');
     if (themeTweakerPanel) themeTweakerPanel.classList.add('hidden');
   }
 
+  function currentOpenMenu() {
+    if (!activeMenuContainer) return null;
+    const dropdown = activeMenuContainer.querySelector('.app-dropdown-menu');
+    return dropdown && !dropdown.classList.contains('hidden') ? dropdown : null;
+  }
+
+  function highlightMenuItem(item) {
+    clearMenuHighlights();
+    if (!item) return;
+    item.classList.add('menu-keyboard-active');
+    item.tabIndex = -1;
+    item.focus({ preventScroll: true });
+    item.scrollIntoView({ block: 'nearest' });
+  }
+
+  function focusMenuTrigger(container) {
+    const trigger = container && container.querySelector('.menu-item');
+    if (trigger) trigger.focus({ preventScroll: true });
+  }
+
+  function openMenu(container, highlightFirst, openedByHover) {
+    if (!container) return null;
+    const dropdown = container.querySelector('.app-dropdown-menu');
+    const trigger = container.querySelector('.menu-item');
+    if (!dropdown || !trigger) return null;
+    closeAllDropdowns();
+    dropdown.classList.remove('hidden');
+    container.classList.add('active');
+    if (trigger.hasAttribute('aria-expanded')) trigger.setAttribute('aria-expanded', 'true');
+    activeMenuContainer = container;
+    menuOpenedByHover = Boolean(openedByHover);
+    if (highlightFirst) highlightMenuItem(dropdownItems(dropdown)[0] || null);
+    return dropdown;
+  }
+
+  function isMenuTextInput(target) {
+    return Boolean(target && target.closest && target.closest('input, textarea, select, [contenteditable="true"], .settings-subpanel'));
+  }
+
+  function activateMenuItem(item) {
+    if (!item || item.classList.contains('disabled')) return;
+    item.click();
+  }
+
+  function handleMenuKeyboard(event) {
+    if (event.defaultPrevented) return;
+    const consumeMenuEvent = () => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    const navigationKeys = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter'];
+    if (navigationKeys.includes(event.key) && isMenuTextInput(event.target)) return;
+
+    const openDropdown = currentOpenMenu();
+    if (!openDropdown) {
+      const trigger = event.target && event.target.closest
+        ? event.target.closest('.app-header .menu-dropdown-container > .menu-item')
+        : null;
+      if (event.key === 'Enter' && trigger) {
+        consumeMenuEvent();
+        openMenu(trigger.closest('.menu-dropdown-container'), true);
+      }
+      return;
+    }
+
+    if (event.key === 'Escape') {
+      consumeMenuEvent();
+      const container = activeMenuContainer;
+      closeAllDropdowns();
+      focusMenuTrigger(container);
+      return;
+    }
+
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      consumeMenuEvent();
+      const containers = menuContainers();
+      const index = containers.indexOf(activeMenuContainer);
+      if (index < 0 || !containers.length) return;
+      const offset = event.key === 'ArrowLeft' ? -1 : 1;
+      const nextIndex = (index + offset + containers.length) % containers.length;
+      openMenu(containers[nextIndex], true);
+      return;
+    }
+
+    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      consumeMenuEvent();
+      const items = dropdownItems(openDropdown);
+      if (!items.length) return;
+      const current = openDropdown.querySelector('.dropdown-item.menu-keyboard-active');
+      let index = current ? items.indexOf(current) : -1;
+      if (index < 0) index = event.key === 'ArrowDown' ? 0 : items.length - 1;
+      else index = (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+      highlightMenuItem(items[index]);
+      return;
+    }
+
+    if (event.key === 'Enter') {
+      const targetItem = event.target && event.target.closest
+        ? event.target.closest('.app-dropdown-menu .dropdown-item')
+        : null;
+      if (targetItem && openDropdown.contains(targetItem)) {
+        consumeMenuEvent();
+        activateMenuItem(targetItem);
+        return;
+      }
+      const targetTrigger = event.target && event.target.closest
+        ? event.target.closest('.app-header .menu-dropdown-container > .menu-item')
+        : null;
+      if (targetTrigger) {
+        consumeMenuEvent();
+        const container = targetTrigger.closest('.menu-dropdown-container');
+        if (container === activeMenuContainer) closeAllDropdowns();
+        else openMenu(container, true);
+        return;
+      }
+      const highlighted = openDropdown.querySelector('.dropdown-item.menu-keyboard-active');
+      if (highlighted) {
+        consumeMenuEvent();
+        activateMenuItem(highlighted);
+      }
+    }
+  }
+
   function bindMenuToggle(btn, dropdown) {
     if (!btn || !dropdown) return;
+    const container = btn.closest('.menu-dropdown-container');
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
-      const wasHidden = dropdown.classList.contains('hidden');
-      closeAllDropdowns();
-      if (wasHidden) {
-        dropdown.classList.remove('hidden');
-        btn.closest('.menu-dropdown-container')?.classList.add('active');
-        if (btn.hasAttribute('aria-expanded')) btn.setAttribute('aria-expanded', 'true');
+      if (activeMenuContainer === container && !dropdown.classList.contains('hidden')) {
+        if (!menuOpenedByHover) closeAllDropdowns();
+        menuOpenedByHover = false;
+        return;
       }
+      openMenu(container, false);
+    });
+    btn.addEventListener('mouseenter', () => {
+      if (!currentOpenMenu() || activeMenuContainer === container) return;
+      openMenu(container, false, true);
+      focusMenuTrigger(container);
     });
   }
 
@@ -1589,6 +1916,12 @@ document.addEventListener('DOMContentLoaded', () => {
   bindMenuToggle(themeMenuBtn, themeDropdown);
   bindMenuToggle(settingsMenuBtn, settingsDropdown);
   bindMenuToggle(helpMenuBtn, helpDropdown);
+
+  document.querySelectorAll('.app-dropdown-menu .dropdown-item').forEach(item => {
+    item.tabIndex = -1;
+    item.addEventListener('mouseenter', () => highlightMenuItem(item));
+  });
+
   document.addEventListener('click', () => closeAllDropdowns());
 
   // File dropdown router
@@ -1633,13 +1966,13 @@ document.addEventListener('DOMContentLoaded', () => {
       item.setAttribute('aria-checked', String(item.dataset.theme === currentTheme));
     });
     themeDropdown.addEventListener('click', (e) => {
+      e.stopPropagation();
       const item = e.target.closest('[data-theme]');
       if (!item) return;
       setTheme(item.dataset.theme);
       closeAllDropdowns();
     });
   }
-  syncSyntaxColorInputsFromCss();
 
   // Help dropdown router
   if (helpDropdown) {
@@ -1679,7 +2012,8 @@ document.addEventListener('DOMContentLoaded', () => {
       }, {});
       applySyntaxColorVariables(appliedSyntaxColors);
       applyMonacoSyntaxTheme();
-      showStatus('Highlight colors applied for this session.');
+      saveSyntaxColorsPreference(appliedSyntaxColors);
+      showStatus('Highlight colors applied and saved.');
     });
   }
   if (fontSettingsToggle && fontSettingsPanel) {
@@ -1692,16 +2026,21 @@ document.addEventListener('DOMContentLoaded', () => {
   if (applyFontSizeBtn && fontSizeInput) {
     applyFontSizeBtn.addEventListener('click', () => {
       const size = parseInt(fontSizeInput.value, 10);
-      if (size >= 8 && size <= 72 && monacoEditor && isMonacoReady) monacoEditor.updateOptions({ fontSize: size });
+      if (size >= 8 && size <= 72) applyMonacoFontSettings();
       else applyFallbackEditorOptions();
+      saveFontSettingsPreference();
     });
   }
-  if (boldToggle) boldToggle.addEventListener('change', (e) => {
-    if (monacoEditor && isMonacoReady) monacoEditor.updateOptions({ fontWeight: e.target.checked ? 'bold' : 'normal' });
-    else applyFallbackEditorOptions();
+  if (boldToggle) boldToggle.addEventListener('change', () => {
+    applyMonacoFontSettings();
+    applyFallbackEditorOptions();
+    saveFontSettingsPreference();
   });
-  const italicToggle = el('italicToggle');
-  if (italicToggle) italicToggle.addEventListener('change', applyFallbackEditorOptions);
+  if (italicToggle) italicToggle.addEventListener('change', () => {
+    applyMonacoFontSettings();
+    applyFallbackEditorOptions();
+    saveFontSettingsPreference();
+  });
 
   document.addEventListener('keydown', (e) => {
     const isCtrl = e.ctrlKey || e.metaKey;

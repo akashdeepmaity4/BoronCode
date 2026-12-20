@@ -19,6 +19,10 @@
   --warn: #b8860b;
   --menu-bg: var(--surface-2);
   --menu-border: var(--surface-border);
+  --menu-hover: rgba(255, 255, 255, 0.1);
+  --menu-selection: var(--accent);
+  --menu-selection-text: #ffffff;
+  --menu-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
   --editor-selection: #2a2d2e;
   --editor-selection-inactive: #232323;
 
@@ -60,6 +64,7 @@ body.theme-amoled {
   --text-muted: #a0a0a0;
   --menu-bg: var(--surface-2);
   --menu-border: var(--surface-border);
+  --menu-hover: rgba(255, 255, 255, 0.1);
   --editor-selection: #1a1a1a;
   --editor-selection-inactive: #101010;
 }
@@ -80,6 +85,7 @@ body.theme-light {
   --text-muted: #6a6a6a;
   --menu-bg: var(--surface-2);
   --menu-border: var(--surface-border);
+  --menu-hover: rgba(0, 0, 0, 0.08);
   --editor-selection: #c9d6e8;
   --editor-selection-inactive: #e0e0e0;
 
@@ -162,7 +168,7 @@ input:focus-visible {
 .tool-icon,
 .menu-item,
 .dropdown-item {
-  transition: background-color 0.12s ease, color 0.12s ease, transform 0.12s ease;
+  transition: background-color 0.12s ease, color 0.12s ease;
 }
 
 /* ---- App layout ---- */
@@ -172,23 +178,27 @@ body {
 }
 
 .app-header {
-  height: 46px;
+  height: 32px;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 0 12px;
+  gap: 2px;
+  padding: 0 6px;
   background-color: var(--bg-header);
+  background-image: none;
   border-bottom: 1px solid var(--border-color);
+  box-shadow: none;
   flex-shrink: 0;
   z-index: 100;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-size: 12px;
 }
 
 .app-header-actions {
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding-left: 8px;
+  gap: 2px;
+  padding-left: 6px;
   border-left: 1px solid var(--border-color);
 }
 
@@ -201,6 +211,8 @@ body {
 /* ---- Sidebar ---- */
 .sidebar {
   width: 240px;
+  min-width: 160px;
+  max-width: min(70vw, 800px);
   background-color: var(--bg-sidebar);
   border-right: 1px solid var(--border-color);
   display: flex;
@@ -211,7 +223,50 @@ body {
 }
 
 .sidebar.collapsed {
-  width: 40px;
+  width: 40px !important;
+  min-width: 40px;
+  max-width: 40px;
+}
+
+.sidebar-resizer {
+  width: 6px;
+  flex: 0 0 6px;
+  cursor: col-resize;
+  background: transparent;
+  position: relative;
+  z-index: 20;
+  touch-action: none;
+}
+
+.sidebar-resizer::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 2px;
+  background: transparent;
+  transition: background-color 0.12s ease;
+}
+
+.sidebar.collapsed + .sidebar-resizer {
+  display: none;
+}
+
+.sidebar-resizer:hover::before,
+body.sidebar-resizing .sidebar-resizer::before {
+  background: var(--accent);
+}
+
+body.sidebar-resizing,
+body.sidebar-resizing * {
+  cursor: col-resize !important;
+  -webkit-user-select: none !important;
+  user-select: none !important;
+}
+
+body.sidebar-resizing .sidebar {
+  transition: none;
 }
 
 .sidebar-header {
@@ -604,20 +659,20 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 42px;
-  height: 38px;
-  padding: 0 10px;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 4px;
   background: none;
   border: none;
   color: var(--text-muted);
-  border-radius: 6px;
-  font-size: 16px;
+  border-radius: 4px;
+  font-size: 12px;
 }
 
 .tool-icon svg {
   display: block;
-  width: 22px;
-  height: 22px;
+  width: 16px;
+  height: 16px;
 }
 
 .tool-icon:hover {
@@ -738,21 +793,43 @@ body {
 /* ---- Dropdown menus ---- */
 .menu-dropdown-container {
   position: relative;
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  height: 100%;
 }
 
 .menu-item {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
   background: none;
   border: none;
+  border-radius: 4px;
   color: var(--text-main);
-  padding: 8px 12px;
-  border-radius: 6px;
-  font-size: 14px;
-  min-height: 32px;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: default;
+  white-space: nowrap;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
-.menu-item:hover {
-  background-color: var(--bg-hover);
+.menu-item:hover,
+.menu-item:focus,
+.menu-item:focus-visible,
+.menu-dropdown-container.active > .menu-item {
+  background-color: var(--menu-hover);
+}
+
+.app-header .menu-item:focus,
+.app-header .menu-item:focus-visible,
+.app-header .tool-icon:focus,
+.app-header .tool-icon:focus-visible,
+.app-dropdown-menu .dropdown-item:focus,
+.app-dropdown-menu .dropdown-item:focus-visible {
+  outline: none;
 }
 
 .app-dropdown-menu {
@@ -761,12 +838,15 @@ body {
   left: 0;
   z-index: 1000;
   min-width: 220px;
+  padding: 4px 0;
   background-color: var(--menu-bg);
   border: 1px solid var(--menu-border);
-  border-radius: 8px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
-  padding: 4px 0;
+  border-radius: 5px;
+  box-shadow: var(--menu-shadow);
   color: var(--text-main);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-size: 12px;
+  outline: none;
 }
 
 .app-dropdown-menu.hidden {
@@ -777,40 +857,83 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 5px 14px;
-  cursor: pointer;
+  box-sizing: border-box;
+  height: 26px;
+  min-height: 26px;
+  margin: 0 4px;
+  padding: 0 12px;
+  border-radius: 3px;
+  color: var(--text-main);
+  cursor: default;
   white-space: nowrap;
   user-select: none;
+  -webkit-user-select: none;
+  outline: none;
 }
 
-.dropdown-item:hover:not(.disabled) {
-  background-color: var(--accent);
-  color: #fff;
+.dropdown-item:hover:not(.disabled):not(.menu-keyboard-active),
+.dropdown-item.menu-keyboard-active:not(.disabled) {
+  background-color: var(--menu-selection);
+  color: var(--menu-selection-text);
+}
+
+.dropdown-item.disabled {
+  color: var(--text-muted);
+  opacity: 0.6;
 }
 
 .dropdown-item .shortcut {
   margin-left: 24px;
-  font-size: 12px;
-  opacity: 0.8;
+  color: var(--text-muted);
+  font-size: 11px;
+  opacity: 1;
+}
+
+.dropdown-item:hover .shortcut,
+.dropdown-item.menu-keyboard-active .shortcut {
+  color: var(--menu-selection-text);
+  opacity: 0.9;
+}
+
+.dropdown-item.theme-menu-item {
+  justify-content: flex-start;
+  gap: 6px;
+}
+
+.theme-menu-item .menu-label {
+  flex: 1;
+}
+
+.menu-check {
+  flex: 0 0 12px;
+  width: 12px;
+  text-align: center;
+  visibility: hidden;
+}
+
+.dropdown-item[aria-checked="true"] .menu-check {
+  visibility: visible;
 }
 
 .dropdown-divider {
   height: 1px;
-  background-color: var(--border-color);
+  background-color: var(--menu-border);
   margin: 4px 0;
 }
 
 /* ---- Settings subpanel ---- */
 .settings-subpanel {
-  padding: 10px 12px;
+  padding: 6px 8px;
   background-color: var(--menu-bg);
   border: 1px solid var(--menu-border);
   border-top: none;
-  border-radius: 0 0 8px 8px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  border-radius: 0 0 5px 5px;
+  box-shadow: var(--menu-shadow);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-size: 12px;
 }
 
 .settings-subpanel.hidden {
