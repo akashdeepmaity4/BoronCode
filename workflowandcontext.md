@@ -47,7 +47,7 @@ The Flask application in `app/app.py` serves the pages and implements the file, 
 
 The editor fallback is isolated in `static/js/fallback-editor.js`. It tries bundled CodeJar and Prism resources under `static/vendor/`, then offers a plain text editor if those assets also fail. Both editor implementations use the same adapter interface, allowing file and save workflows to continue without depending on which editor is active. The terminal request follows a similarly narrow boundary: the client sends the active file and opened folder as location hints, but Python chooses the working directory.
 
-The optional desktop wrapper, `launcher.py`, hosts Flask in pywebview and exposes `DesktopFileApi` for native dialogs and authorized file operations. Selected desktop paths are tracked by the bridge rather than treating arbitrary client-provided paths as trusted. The wrapper also supports `--boron-run-python <script>` for a frozen-build Python fallback.
+The optional desktop wrapper, `launcher.py`, hosts Flask in pywebview and exposes `DesktopFileApi` for native dialogs, authorized file operations, and full app close (`close()` -> `webview.windows[0].destroy()`, matching the native X button). Selected desktop paths are tracked by the bridge rather than treating arbitrary client-provided paths as trusted. The wrapper also supports `--boron-run-python <script>` for a frozen-build Python fallback.
 
 For project orientation, `readme.md` covers installation and everyday use, `FAQs.md` answers common developer questions, and this document records architecture and assumptions. `requirements.txt` declares dependencies; screenshots live in `assets/`, while `.gitignore` excludes environments and build artifacts. The tracked checkout includes focused regression scripts in `reg-tests/`, but no `tests/` directory or general pytest suite, so FAQ item 10's `pytest -q` instruction is stale. There is no tracked `formatting.py` or `PowerShell/` maintenance script; `.venv/`, `__pycache__/`, and ignored scratch files are local artifacts, not application source.
 
@@ -75,7 +75,7 @@ The file workflow differs slightly by host because browser security and desktop 
 
 For files inside the Flask workspace, the UI uses a small set of JSON routes. `GET /workspace-root` and `GET /list-workspace` establish and display the workspace; the latter lists one level and omits names beginning with `.git`. `POST /read-file` reads UTF-8 content, while `POST /save-file` writes it and can accept `old_path` for Save As or move-style saves. `POST /delete-file` removes a file, and `POST /create-folder` creates a folder. Before disk access, these routes check path containment and reject `.git` paths; failures are returned with explicit HTTP status codes. This separation keeps normal browser operations on the server while desktop-selected external files use the authorized pywebview bridge.
 
-The client-side operations—new file/folder, opening, saving, Save As, Save Copy As, auto-save, move-related deletion, and collapsible tree rendering—are coordinated in `static/js/main.js`. The main shortcuts are listed here as a quick reference; the File menu additionally exposes Close Window (`Alt + F4`) and Exit (`Ctrl + Q`), which are menu actions rather than global key handlers.
+The client-side operations—new file/folder, opening, saving, Save As, Save Copy As, auto-save, move-related deletion, and collapsible tree rendering—are coordinated in `static/js/main.js`. The main shortcuts are listed here as a quick reference; `Ctrl + Q` and `Alt + F4` are capture-phase global handlers that also match the File menu's Close Window (`Ctrl + Q`) and Exit (`Alt + F4`) items. `Ctrl + Q` runs `freshWindow()`, closing all tabs (with unsaved prompts), emptying the editor to "No file open" and the explorer back to its initial empty state, then resetting the workspace watcher to the default server watcher. `Alt + F4` / Exit calls `routeUIAction('exit-app')`, which invokes `DesktopFileApi.close()` in desktop mode for a full process exit (same as the X button), with a `window.close()` fallback in browser mode.
 
 | Shortcut | Action |
 | --- | --- |
@@ -90,6 +90,8 @@ The client-side operations—new file/folder, opening, saving, Save As, Save Cop
 | `Ctrl + Shift + V` | Markdown preview (when applicable) |
 | ``Ctrl + ` `` | Open a native terminal in the project root, active file's folder, or temporary directory |
 | `Ctrl + P` | Print window |
+| `Ctrl + Q` | Close Window: clear editor and explorer back to initial state (`freshWindow`) |
+| `Alt + F4` | Exit: fully close the app (same as the X button) |
 
 ---
 

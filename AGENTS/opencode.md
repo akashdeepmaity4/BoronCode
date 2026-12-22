@@ -10,7 +10,7 @@ It is intentionally factual and code-oriented. **No secrets/keys shall be stored
 ## 1) What this app is
 - **BoronCode**: lightweight code editor with a Monaco-based editor UI, local file operations, a project tree, native file watching, run/terminal helpers, and an optional AI chat panel.
 - Runtime modes:
-  - **Desktop app**: `launcher.py` starts a `pywebview` window and loads the Flask app as the window URL. It also exposes a Python JS API (`DesktopFileApi`) for native dialogs / authorized local file IO.
+  - **Desktop app**: `launcher.py` starts a `pywebview` window and loads the Flask app as the window URL. It also exposes a Python JS API (`DesktopFileApi`) for native dialogs / authorized local file IO / window close (`close()` -> `webview.windows[0].destroy()`).
   - **Browser/dev mode**: `python app/app.py` runs Flask on port `5000` (`debug=False` in code).
 
 ## 2) Top-level files / responsibilities
@@ -39,6 +39,7 @@ It is intentionally factual and code-oriented. **No secrets/keys shall be stored
 2. Creates `webview.create_window(..., url=app, js_api=DesktopFileApi())`.
 3. Registers `window.events.closing` to stop `workspace_watcher` (best effort).
 4. `webview.start()` runs the UI.
+5. Closing via the native X button, `Alt+F4`, or File > Exit destroys the pywebview window (`DesktopFileApi.close()` -> `webview.windows[0].destroy()`), firing `events.closing` and ending the process.
 
 ### Browser/dev flow
 - `python app/app.py` starts Flask server (`app.run(port=5000, debug=False)`).
@@ -236,6 +237,7 @@ General response shape: `{ "status": "success"|"error"|"warning"|..., ... }` (va
 - `authorize_path(path)`: validates absolute existing file, not inside `.git`, and under an opened root; authorizes and returns normalized path.
 
 ### Methods (JS-visible)
+- `close()`: destroys `webview.windows[0]` to fully exit the desktop app (same as the native X button; triggers `window.events.closing`).
 - `open_file_dialog()`: native open dialog; reads selected UTF-8 file and returns `{path,name,content}` after authorizing.
 - `open_folder_dialog()`: native folder dialog; returns `_folder_tree(...)` payload.
 - `_folder_tree(root, authorize_root=True)`: optionally authorizes root; walks tree (skips `.git` dirs), builds nested dict; files are represented as `{ "__desktop_path__": <authorized abs path> }`; returns `{name, path, root-like tree in 'tree'}`.
@@ -308,6 +310,7 @@ General response shape: `{ "status": "success"|"error"|"warning"|..., ... }` (va
 - External delete of active file marks doc deleted/dirty and keeps unsaved buffer; external recreate clears deleted marker.
 - `watchWorkspaceAt(absPath)` POSTs `/watch-workspace` then connects SSE.
 - `stopWatchingWorkspace()` disconnects SSE and POSTs `/unwatch-workspace` (keepalive).
+- `freshWindow()` (`Ctrl+Q`) calls `stopWatchingWorkspace()` then `connectWorkspaceEvents()` to restore the default server watcher, matching startup state.
 - Open-folder logic:
   - desktop-opened absolute path: watch that path.
   - handle/webkitdirectory modes without absolute path: only keep server default watch if opened folder name matches server watch root basename; otherwise stop watching to avoid wrong-root event application.
@@ -325,7 +328,8 @@ General response shape: `{ "status": "success"|"error"|"warning"|..., ... }` (va
   - `Ctrl+N` new file (project open), `Ctrl+Shift+N` new folder (project open)
   - `Ctrl+O` open file, `Ctrl+K, Ctrl+O` open folder
   - `Ctrl+S` save, `Ctrl+Shift+S` save as, `Alt+Shift+S` save copy as
-  - `Ctrl+Z/Y/X/C/V`, `Ctrl+P`, `Ctrl+Q` (menu item)
+  - `Ctrl+Z/Y/X/C/V`, `Ctrl+P`
+  - Capture-phase global handlers (also mirrored in the File menu): `Ctrl+Q` -> `Close Window` (`freshWindow()`: close all tabs with unsaved prompts, empty editor/explorer back to initial state, reset watcher); `Alt+F4` -> `Exit` (`routeUIAction('exit-app')` -> `DesktopFileApi.close()` -> `webview.windows[0].destroy()`, with `window.close()` fallback in browser mode)
   - `Ctrl+\`` launches native terminal
   - `Ctrl+Shift+V` markdown preview (opens new window with escaped text content)
   - F2 rename / Delete delete selected explorer item (when explorer focused)

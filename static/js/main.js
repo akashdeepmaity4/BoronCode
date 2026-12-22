@@ -819,9 +819,6 @@ document.addEventListener('DOMContentLoaded', () => {
   restoreFontSettingsPreference();
   restoreSidebarWidth();
   initSidebarResize();
-  // Register before Monaco so menu keys are handled even when the editor
-  // installs its own global key listeners.
-  window.addEventListener('keydown', handleMenuKeyboard, true);
   initMonaco();
 
   function handleNewFileShortcut() {
@@ -1279,9 +1276,13 @@ document.addEventListener('DOMContentLoaded', () => {
     treeRootContainerEl = null;
     treePathIndex = new Map();
     selectedFolderRel = null;
+    selectedTreeRel = null;
+    closeExplorerContextMenu();
     if (treeView) treeView.replaceChildren();
     updateFolderSelection();
+    updateExplorerSelection();
     stopWatchingWorkspace();
+    connectWorkspaceEvents();
     showStatus('Fresh window initialized');
   }
 
@@ -1740,173 +1741,25 @@ document.addEventListener('DOMContentLoaded', () => {
     showStatus('Downloaded copy: ' + cleanName);
   }
 
-  let activeMenuContainer = null;
-  let menuOpenedByHover = false;
-
-  function menuContainers() {
-    return Array.from(document.querySelectorAll('.app-header .menu-dropdown-container[data-menu]'));
-  }
-
-  function dropdownItems(dropdown) {
-    return Array.from(dropdown.querySelectorAll('.dropdown-item:not(.disabled):not([aria-disabled="true"])'));
-  }
-
-  function clearMenuHighlights() {
-    document.querySelectorAll('.app-dropdown-menu .dropdown-item.menu-keyboard-active').forEach(item => {
-      item.classList.remove('menu-keyboard-active');
-    });
-  }
-
   function closeAllDropdowns() {
     document.querySelectorAll('.app-dropdown-menu').forEach(m => m.classList.add('hidden'));
     document.querySelectorAll('.menu-dropdown-container').forEach(c => c.classList.remove('active'));
     document.querySelectorAll('.menu-item[aria-expanded]').forEach(btn => btn.setAttribute('aria-expanded', 'false'));
-    clearMenuHighlights();
-    activeMenuContainer = null;
-    menuOpenedByHover = false;
     if (fontSettingsPanel) fontSettingsPanel.classList.add('hidden');
     if (themeTweakerPanel) themeTweakerPanel.classList.add('hidden');
   }
 
-  function currentOpenMenu() {
-    if (!activeMenuContainer) return null;
-    const dropdown = activeMenuContainer.querySelector('.app-dropdown-menu');
-    return dropdown && !dropdown.classList.contains('hidden') ? dropdown : null;
-  }
-
-  function highlightMenuItem(item) {
-    clearMenuHighlights();
-    if (!item) return;
-    item.classList.add('menu-keyboard-active');
-    item.tabIndex = -1;
-    item.focus({ preventScroll: true });
-    item.scrollIntoView({ block: 'nearest' });
-  }
-
-  function focusMenuTrigger(container) {
-    const trigger = container && container.querySelector('.menu-item');
-    if (trigger) trigger.focus({ preventScroll: true });
-  }
-
-  function openMenu(container, highlightFirst, openedByHover) {
-    if (!container) return null;
-    const dropdown = container.querySelector('.app-dropdown-menu');
-    const trigger = container.querySelector('.menu-item');
-    if (!dropdown || !trigger) return null;
-    closeAllDropdowns();
-    dropdown.classList.remove('hidden');
-    container.classList.add('active');
-    if (trigger.hasAttribute('aria-expanded')) trigger.setAttribute('aria-expanded', 'true');
-    activeMenuContainer = container;
-    menuOpenedByHover = Boolean(openedByHover);
-    if (highlightFirst) highlightMenuItem(dropdownItems(dropdown)[0] || null);
-    return dropdown;
-  }
-
-  function isMenuTextInput(target) {
-    return Boolean(target && target.closest && target.closest('input, textarea, select, [contenteditable="true"], .settings-subpanel'));
-  }
-
-  function activateMenuItem(item) {
-    if (!item || item.classList.contains('disabled')) return;
-    item.click();
-  }
-
-  function handleMenuKeyboard(event) {
-    if (event.defaultPrevented) return;
-    const consumeMenuEvent = () => {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    };
-    const navigationKeys = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter'];
-    if (navigationKeys.includes(event.key) && isMenuTextInput(event.target)) return;
-
-    const openDropdown = currentOpenMenu();
-    if (!openDropdown) {
-      const trigger = event.target && event.target.closest
-        ? event.target.closest('.app-header .menu-dropdown-container > .menu-item')
-        : null;
-      if (event.key === 'Enter' && trigger) {
-        consumeMenuEvent();
-        openMenu(trigger.closest('.menu-dropdown-container'), true);
-      }
-      return;
-    }
-
-    if (event.key === 'Escape') {
-      consumeMenuEvent();
-      const container = activeMenuContainer;
-      closeAllDropdowns();
-      focusMenuTrigger(container);
-      return;
-    }
-
-    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-      consumeMenuEvent();
-      const containers = menuContainers();
-      const index = containers.indexOf(activeMenuContainer);
-      if (index < 0 || !containers.length) return;
-      const offset = event.key === 'ArrowLeft' ? -1 : 1;
-      const nextIndex = (index + offset + containers.length) % containers.length;
-      openMenu(containers[nextIndex], true);
-      return;
-    }
-
-    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-      consumeMenuEvent();
-      const items = dropdownItems(openDropdown);
-      if (!items.length) return;
-      const current = openDropdown.querySelector('.dropdown-item.menu-keyboard-active');
-      let index = current ? items.indexOf(current) : -1;
-      if (index < 0) index = event.key === 'ArrowDown' ? 0 : items.length - 1;
-      else index = (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
-      highlightMenuItem(items[index]);
-      return;
-    }
-
-    if (event.key === 'Enter') {
-      const targetItem = event.target && event.target.closest
-        ? event.target.closest('.app-dropdown-menu .dropdown-item')
-        : null;
-      if (targetItem && openDropdown.contains(targetItem)) {
-        consumeMenuEvent();
-        activateMenuItem(targetItem);
-        return;
-      }
-      const targetTrigger = event.target && event.target.closest
-        ? event.target.closest('.app-header .menu-dropdown-container > .menu-item')
-        : null;
-      if (targetTrigger) {
-        consumeMenuEvent();
-        const container = targetTrigger.closest('.menu-dropdown-container');
-        if (container === activeMenuContainer) closeAllDropdowns();
-        else openMenu(container, true);
-        return;
-      }
-      const highlighted = openDropdown.querySelector('.dropdown-item.menu-keyboard-active');
-      if (highlighted) {
-        consumeMenuEvent();
-        activateMenuItem(highlighted);
-      }
-    }
-  }
-
   function bindMenuToggle(btn, dropdown) {
     if (!btn || !dropdown) return;
-    const container = btn.closest('.menu-dropdown-container');
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
-      if (activeMenuContainer === container && !dropdown.classList.contains('hidden')) {
-        if (!menuOpenedByHover) closeAllDropdowns();
-        menuOpenedByHover = false;
-        return;
+      const wasHidden = dropdown.classList.contains('hidden');
+      closeAllDropdowns();
+      if (wasHidden) {
+        dropdown.classList.remove('hidden');
+        btn.closest('.menu-dropdown-container')?.classList.add('active');
+        if (btn.hasAttribute('aria-expanded')) btn.setAttribute('aria-expanded', 'true');
       }
-      openMenu(container, false);
-    });
-    btn.addEventListener('mouseenter', () => {
-      if (!currentOpenMenu() || activeMenuContainer === container) return;
-      openMenu(container, false, true);
-      focusMenuTrigger(container);
     });
   }
 
@@ -1916,12 +1769,6 @@ document.addEventListener('DOMContentLoaded', () => {
   bindMenuToggle(themeMenuBtn, themeDropdown);
   bindMenuToggle(settingsMenuBtn, settingsDropdown);
   bindMenuToggle(helpMenuBtn, helpDropdown);
-
-  document.querySelectorAll('.app-dropdown-menu .dropdown-item').forEach(item => {
-    item.tabIndex = -1;
-    item.addEventListener('mouseenter', () => highlightMenuItem(item));
-  });
-
   document.addEventListener('click', () => closeAllDropdowns());
 
   // File dropdown router
@@ -1966,13 +1813,13 @@ document.addEventListener('DOMContentLoaded', () => {
       item.setAttribute('aria-checked', String(item.dataset.theme === currentTheme));
     });
     themeDropdown.addEventListener('click', (e) => {
-      e.stopPropagation();
       const item = e.target.closest('[data-theme]');
       if (!item) return;
       setTheme(item.dataset.theme);
       closeAllDropdowns();
     });
   }
+  syncSyntaxColorInputsFromCss();
 
   // Help dropdown router
   if (helpDropdown) {
@@ -2041,6 +1888,19 @@ document.addEventListener('DOMContentLoaded', () => {
     applyFallbackEditorOptions();
     saveFontSettingsPreference();
   });
+
+  // Global shortcuts captured before editor/widget keybinding handling.
+  document.addEventListener('keydown', (e) => {
+    if (e.altKey && e.key === 'F4') {
+      e.preventDefault();
+      routeUIAction('exit-app');
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'q') {
+      e.preventDefault();
+      freshWindow();
+    }
+  }, true);
 
   document.addEventListener('keydown', (e) => {
     const isCtrl = e.ctrlKey || e.metaKey;

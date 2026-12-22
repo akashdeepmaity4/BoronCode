@@ -73,8 +73,8 @@
 
   <header class="app-header">
     <!-- File Menu -->
-    <div class="menu-dropdown-container" data-menu="file">
-      <button class="menu-item" id="file-menu-btn" type="button" aria-haspopup="true" aria-expanded="false">File</button>
+    <div class="menu-dropdown-container">
+      <button class="menu-item" id="file-menu-btn">File</button>
       <div id="file-dropdown" class="app-dropdown-menu hidden">
         <div class="dropdown-item" data-action="new-file"><span>New File</span><span class="shortcut">Ctrl+N</span>
         </div>
@@ -95,14 +95,14 @@
             class="shortcut">Ctrl+P</span></div>
         <div class="dropdown-divider"></div>
         <div class="dropdown-item" data-action="close-window"><span>Close Window</span><span
-            class="shortcut">Alt+F4</span></div>
-        <div class="dropdown-item" data-action="exit-app"><span>Exit</span><span class="shortcut">Ctrl+Q</span></div>
+            class="shortcut">Ctrl+Q</span></div>
+        <div class="dropdown-item" data-action="exit-app"><span>Exit</span><span class="shortcut">Alt+F4</span></div>
       </div>
     </div>
 
     <!-- Edit Menu -->
-    <div class="menu-dropdown-container" data-menu="edit">
-      <button class="menu-item" id="edit-menu-btn" type="button" aria-haspopup="true" aria-expanded="false">Edit</button>
+    <div class="menu-dropdown-container">
+      <button class="menu-item" id="edit-menu-btn">Edit</button>
       <div id="edit-dropdown" class="app-dropdown-menu hidden">
         <div class="dropdown-item" data-action="undo"><span>Undo</span><span class="shortcut">Ctrl+Z</span></div>
         <div class="dropdown-item" data-action="redo"><span>Redo</span><span class="shortcut">Ctrl+Y</span></div>
@@ -116,8 +116,8 @@
       </div>
     </div>
     <!-- View Menu -->
-    <div class="menu-dropdown-container" data-menu="view">
-      <button class="menu-item" id="view-menu-btn" type="button" aria-haspopup="true" aria-expanded="false">View</button>
+    <div class="menu-dropdown-container">
+      <button class="menu-item" id="view-menu-btn">View</button>
       <div id="view-dropdown" class="app-dropdown-menu hidden">
         <div class="dropdown-item" data-action="toggle-line-numbers"><span id="lines-status-text">Hide Line
             Numbers</span></div>
@@ -125,18 +125,18 @@
     </div>
 
     <!-- Theme Menu -->
-    <div class="menu-dropdown-container" data-menu="theme">
-      <button class="menu-item" id="theme-menu-btn" type="button" aria-haspopup="true" aria-expanded="false">Theme</button>
+    <div class="menu-dropdown-container">
+      <button class="menu-item" id="theme-menu-btn" aria-haspopup="true" aria-expanded="false">Theme</button>
       <div id="theme-dropdown" class="app-dropdown-menu hidden" role="menu" aria-label="Theme">
-        <div class="dropdown-item theme-menu-item" role="menuitemradio" aria-checked="false" data-theme="theme-light"><span class="menu-check" aria-hidden="true">&#10003;</span><span class="menu-label">Light</span></div>
-        <div class="dropdown-item theme-menu-item" role="menuitemradio" aria-checked="true" data-theme="theme-dark"><span class="menu-check" aria-hidden="true">&#10003;</span><span class="menu-label">Dark</span></div>
-        <div class="dropdown-item theme-menu-item" role="menuitemradio" aria-checked="false" data-theme="theme-amoled"><span class="menu-check" aria-hidden="true">&#10003;</span><span class="menu-label">AMOLED</span></div>
+        <div class="dropdown-item" role="menuitemradio" aria-checked="false" data-theme="theme-light">Light</div>
+        <div class="dropdown-item" role="menuitemradio" aria-checked="true" data-theme="theme-dark">Dark</div>
+        <div class="dropdown-item" role="menuitemradio" aria-checked="false" data-theme="theme-amoled">AMOLED</div>
       </div>
     </div>
 
     <!-- Settings Menu -->
-    <div class="menu-dropdown-container" data-menu="settings">
-      <button class="menu-item" id="settings-menu-btn" type="button" aria-haspopup="true" aria-expanded="false">Settings</button>
+    <div class="menu-dropdown-container">
+      <button class="menu-item" id="settings-menu-btn">Settings</button>
       <div id="settings-dropdown" class="app-dropdown-menu hidden">
         <div class="dropdown-item" id="theme-tweaker-toggle"><span>Tweak Theme</span><span
             class="shortcut">&#9654;</span></div>
@@ -204,8 +204,8 @@
     </div>
 
     <!-- Help Menu -->
-    <div class="menu-dropdown-container" data-menu="help">
-      <button class="menu-item" id="help-menu-btn" type="button" aria-haspopup="true" aria-expanded="false">Help</button>
+    <div class="menu-dropdown-container">
+      <button class="menu-item" id="help-menu-btn">Help</button>
       <div id="help-dropdown" class="app-dropdown-menu hidden">
         <div class="dropdown-item" data-action="setup-usage"><span>Setup and usage</span></div>
         <div class="dropdown-item" data-action="license"><span>LICENSE</span></div>

@@ -64,6 +64,12 @@ class DesktopFileApi:
                 continue
         return False
 
+    def close(self):
+        """Close the desktop window, matching the native X button."""
+        if webview.windows:
+            webview.windows[0].destroy()
+        return {'status': 'success'}
+
     def authorize_path(self, path):
         if not isinstance(path, str) or not path:
             return {'status': 'error', 'message': 'Invalid file path.'}
