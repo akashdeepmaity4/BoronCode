@@ -209,6 +209,8 @@ body {
   flex-direction: column;
   flex-shrink: 0;
   overflow: hidden;
+  transition: none;
+  animation: none;
 }
 
 .sidebar.collapsed {
@@ -238,7 +240,7 @@ body {
   transition: background-color 0.12s ease;
 }
 
-.sidebar.collapsed + .sidebar-resizer {
+.sidebar.collapsed+.sidebar-resizer {
   display: none;
 }
 

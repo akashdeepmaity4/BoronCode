@@ -128,7 +128,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const next = clampSidebarWidth(width);
     sidebar.style.width = next + 'px';
     if (persist) {
-      try { localStorage.setItem(SIDEBAR_WIDTH_KEY, String(next)); } catch (err) {}
+      try { localStorage.setItem(SIDEBAR_WIDTH_KEY, String(next)); } catch (err) { }
     }
   }
 
@@ -137,7 +137,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const raw = localStorage.getItem(SIDEBAR_WIDTH_KEY);
       const width = parseInt(raw || '', 10);
       if (Number.isFinite(width)) applySidebarWidth(width, false);
-    } catch (err) {}
+    } catch (err) { }
   }
 
   function initSidebarResize() {
@@ -152,11 +152,11 @@ document.addEventListener('DOMContentLoaded', () => {
       dragging = false;
       document.body.classList.remove('sidebar-resizing');
       if (event && sidebarResizer.releasePointerCapture) {
-        try { sidebarResizer.releasePointerCapture(event.pointerId); } catch (err) {}
+        try { sidebarResizer.releasePointerCapture(event.pointerId); } catch (err) { }
       }
       const width = parseInt(sidebar.style.width || '', 10);
       if (Number.isFinite(width)) {
-        try { localStorage.setItem(SIDEBAR_WIDTH_KEY, String(clampSidebarWidth(width))); } catch (err) {}
+        try { localStorage.setItem(SIDEBAR_WIDTH_KEY, String(clampSidebarWidth(width))); } catch (err) { }
       }
     };
 
@@ -167,7 +167,7 @@ document.addEventListener('DOMContentLoaded', () => {
       startWidth = sidebar.getBoundingClientRect().width;
       document.body.classList.add('sidebar-resizing');
       if (sidebarResizer.setPointerCapture) {
-        try { sidebarResizer.setPointerCapture(event.pointerId); } catch (err) {}
+        try { sidebarResizer.setPointerCapture(event.pointerId); } catch (err) { }
       }
       event.preventDefault();
     });
@@ -193,7 +193,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function saveThemePreference(themeClass) {
-    try { localStorage.setItem(THEME_STORAGE_KEY, themeClass); } catch (err) {}
+    try { localStorage.setItem(THEME_STORAGE_KEY, themeClass); } catch (err) { }
   }
 
   function restoreThemePreference() {
@@ -203,12 +203,12 @@ document.addEventListener('DOMContentLoaded', () => {
         setTheme(saved);
         return true;
       }
-    } catch (err) {}
+    } catch (err) { }
     return false;
   }
 
   function saveSyntaxColorsPreference(colors) {
-    try { localStorage.setItem(SYNTAX_COLORS_STORAGE_KEY, JSON.stringify(colors)); } catch (err) {}
+    try { localStorage.setItem(SYNTAX_COLORS_STORAGE_KEY, JSON.stringify(colors)); } catch (err) { }
   }
 
   function restoreSyntaxColorsPreference() {
@@ -233,7 +233,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const color = appliedSyntaxColors[input.dataset.syntaxColor];
         if (color) input.value = color;
       });
-    } catch (err) {}
+    } catch (err) { }
   }
 
   function getFontSettingsFromControls() {
@@ -246,7 +246,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function saveFontSettingsPreference() {
-    try { localStorage.setItem(FONT_SETTINGS_STORAGE_KEY, JSON.stringify(getFontSettingsFromControls())); } catch (err) {}
+    try { localStorage.setItem(FONT_SETTINGS_STORAGE_KEY, JSON.stringify(getFontSettingsFromControls())); } catch (err) { }
   }
 
   function applyMonacoFontSettings() {
@@ -271,7 +271,7 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       if (boldToggle && typeof parsed.bold === 'boolean') boldToggle.checked = parsed.bold;
       if (italicToggle && typeof parsed.italic === 'boolean') italicToggle.checked = parsed.italic;
-    } catch (err) {}
+    } catch (err) { }
   }
 
   const syntaxTokenRules = {
@@ -687,51 +687,51 @@ document.addEventListener('DOMContentLoaded', () => {
       try {
         require.config({ paths: { vs: monacoVsPath }, waitSeconds: 12 });
         require(['vs/editor/editor.main'], function () {
-        if (fallbackStarted || !monacoContainer) return;
-        try {
-          const language = getMonacoLanguage(activeFile.ext);
-          const isLight = document.body.classList.contains('theme-light');
-          monacoEditor = monaco.editor.create(monacoContainer, {
-            value: editorTextCache,
-            language,
-            theme: isLight ? 'vs' : 'vs-dark',
-            automaticLayout: true,
-            fontSize: getFontSettingsFromControls().fontSize,
-            fontWeight: boldToggle && boldToggle.checked ? 'bold' : 'normal',
-            fontStyle: italicToggle && italicToggle.checked ? 'italic' : 'normal',
-            minimap: { enabled: true },
-            scrollBeyondLastLine: true,
-            renderWhitespace: 'selection',
-            lineNumbers: 'on',
-            wordWrap: 'on',
-            wrappingIndent: 'same',
-            tabSize: 4,
-            insertSpaces: true,
-            fontFamily: "'Consolas', 'Courier New', monospace"
-          });
-          isMonacoReady = true;
-          window.__monacoLoadState = 'ready';
-          applyMonacoSyntaxTheme();
-          console.log('Monaco editor ready.');
-          monacoEditor.onDidChangeModelContent(() => {
-            if (isApplyingEditorContent) return;
-            editorTextCache = monacoEditor.getValue();
-            activeFile.content = editorTextCache;
-            activeFile.revision += 1;
-            markActiveFileDirty();
-            triggerAutoSave();
-          });
-          monacoEditor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => saveCurrentFile());
-          monacoEditor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyS, () => triggerSaveAsFile());
-          monacoEditor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyN, () => freshWindow());
-          monacoEditor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyO, () => openFilePicker());
-        } catch (err) {
-          console.error('BoronCode: Monaco editor initialization failed:', err);
-          if (monacoEditor) monacoEditor.dispose();
-          monacoEditor = null;
-          isMonacoReady = false;
-          loadFromNextPath();
-        }
+          if (fallbackStarted || !monacoContainer) return;
+          try {
+            const language = getMonacoLanguage(activeFile.ext);
+            const isLight = document.body.classList.contains('theme-light');
+            monacoEditor = monaco.editor.create(monacoContainer, {
+              value: editorTextCache,
+              language,
+              theme: isLight ? 'vs' : 'vs-dark',
+              automaticLayout: true,
+              fontSize: getFontSettingsFromControls().fontSize,
+              fontWeight: boldToggle && boldToggle.checked ? 'bold' : 'normal',
+              fontStyle: italicToggle && italicToggle.checked ? 'italic' : 'normal',
+              minimap: { enabled: true },
+              scrollBeyondLastLine: true,
+              renderWhitespace: 'selection',
+              lineNumbers: 'on',
+              wordWrap: 'on',
+              wrappingIndent: 'same',
+              tabSize: 4,
+              insertSpaces: true,
+              fontFamily: "'Consolas', 'Courier New', monospace"
+            });
+            isMonacoReady = true;
+            window.__monacoLoadState = 'ready';
+            applyMonacoSyntaxTheme();
+            console.log('Monaco editor ready.');
+            monacoEditor.onDidChangeModelContent(() => {
+              if (isApplyingEditorContent) return;
+              editorTextCache = monacoEditor.getValue();
+              activeFile.content = editorTextCache;
+              activeFile.revision += 1;
+              markActiveFileDirty();
+              triggerAutoSave();
+            });
+            monacoEditor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => saveCurrentFile());
+            monacoEditor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyS, () => triggerSaveAsFile());
+            monacoEditor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyN, () => freshWindow());
+            monacoEditor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyO, () => openFilePicker());
+          } catch (err) {
+            console.error('BoronCode: Monaco editor initialization failed:', err);
+            if (monacoEditor) monacoEditor.dispose();
+            monacoEditor = null;
+            isMonacoReady = false;
+            loadFromNextPath();
+          }
         }, function (err) {
           console.error('BoronCode: Monaco failed from ' + monacoVsPath + ':', err);
           loadFromNextPath();
@@ -1382,7 +1382,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const bg = styles.getPropertyValue('--bg-header').trim();
     const text = styles.getPropertyValue('--text-main').trim();
     const isDark = !document.body.classList.contains('theme-light');
-    try { api.apply_titlebar_theme(bg, text, isDark); } catch (err) {}
+    try { api.apply_titlebar_theme(bg, text, isDark); } catch (err) { }
   }
 
   function initNativeTitleBarTheme() {
@@ -2189,6 +2189,7 @@ document.addEventListener('DOMContentLoaded', () => {
     treeView.appendChild(root);
     treeRootContainerEl = buildTreeNodes(treeData);
     treeView.appendChild(treeRootContainerEl);
+    collapseAllTreeFolders();
     filterExpandedKeys.clear();
     savedFolderExpansion = null;
     updateExplorerFilterEnabled();
@@ -2277,7 +2278,13 @@ document.addEventListener('DOMContentLoaded', () => {
     entry.kidsEl.style.display = expanded ? 'block' : 'none';
     const caret = entry.buttonEl.querySelector('span');
     if (caret) caret.textContent = expanded ? '^ ' : 'v ';
-    entry.buttonEl.setAttribute('aria-expanded', String(!expanded));
+    entry.buttonEl.setAttribute('aria-expanded', String(expanded));
+  }
+
+  function collapseAllTreeFolders() {
+    treePathIndex.forEach((entry) => {
+      if (entry.isDir) setFolderExpanded(entry, false);
+    });
   }
 
   function restoreFolderExpansion() {
@@ -3551,7 +3558,7 @@ document.addEventListener('DOMContentLoaded', () => {
       .then((data) => {
         if (data.status !== 'success') console.warn('BoronCode: watcher start failed:', data.message);
       })
-      .catch(() => {})
+      .catch(() => { })
       .then(() => connectWorkspaceEvents());
   }
 
@@ -3563,7 +3570,7 @@ document.addEventListener('DOMContentLoaded', () => {
         headers: { 'Content-Type': 'application/json' },
         body: '{}',
         keepalive: true,
-      }).catch(() => {});
+      }).catch(() => { });
     } catch (err) { /* server unreachable; nothing to release */ }
   }
 
