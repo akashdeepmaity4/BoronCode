@@ -2306,7 +2306,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const name = String(entry.name || '');
     const ranges = matcher ? matcher.ranges(name) : [];
     if (!ranges.length) {
-      if (label.textContent !== name) label.textContent = name;
+      label.textContent = name;
       return;
     }
     const frag = document.createDocumentFragment();
