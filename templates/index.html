@@ -245,29 +245,34 @@
   <div class="app-body">
     <aside class="sidebar" id="sidebar">
       <div class="sidebar-header">
-        <svg class="logo-icon" id="logoBtn" viewBox="0 0 24 24">
-          <path d="M12 2L2 19h20L12 2zm0 4l6.5 11h-13L12 6z" />
-        </svg>
+        <svg xmlns="http://www.w3.org/2000/svg" class="logo-icon" id="logoBtn" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="button" tabindex="0" aria-label="Toggle Explorer" title="Toggle Explorer"><path d="M14 2H8a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M3 7v11a4 4 0 0 0 4 4h9"/></svg>
         <span class="sidebar-title" id="notesToggleBtn">Explorer</span>
         <div class="sidebar-actions">
           <button class="action-btn" id="actionNewFileBtn" data-action="new-file" title="New File"
             aria-label="New File">
-            <svg xmlns="http://w3.org" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor"
-              stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z" />
-              <path d="M14 2v4a1 1 0 0 0 1 1h4M9 15h6m-3-3v6" />
+            <svg width="16" height="16" viewBox="0 0 16 16" xmlns="http://w3.org" fill="currentColor">
+              <path fill-rule="evenodd" clip-rule="evenodd" d="M9.5 1.1l3.4 3.5.1.4v2h-1V6H8V2H3v11h4v1H2.5l-.5-.5v-12l.5-.5h6.7l.3.1zM9 2v3h2.9L9 2zm4 14h-1v-3H9v-1h3V9h1v3h3v1h-3v3z"/>
             </svg>
           </button>
           <button class="action-btn" id="actionNewFolderBtn" data-action="new-folder" title="New Folder"
             aria-label="New Folder">
-            <svg xmlns="http://w3.org" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor"
-              stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2zm-10-8v6m-3-3h6" />
+            <svg width="16" height="16" viewBox="0 0 16 16" xmlns="http://w3.org" fill="currentColor">
+              <path fill-rule="evenodd" clip-rule="evenodd" d="M14.5 3H7.71l-.85-.85L6.51 2h-5l-.5.5v11l.5.5h13l.5-.5v-10L14.5 3zm-.51 8.49V13h-12V7h4.49l.35-.15.86-.86H14v5.5zm0-6.49H7.5l-.35.15-.86.86H2v-3h4.29l.85.85.36.15H14l-.01.99zM13 8h-2v2h-1V8H8V7h2V5h1v2h2v1z"/>
             </svg>
           </button>
         </div>
       </div>
-      <div class="sidebar-section-label" aria-hidden="true">PROJECT</div>
+      <div class="explorer-filter-bar" id="explorerFilterBar">
+        <svg class="explorer-filter-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="7"></circle>
+          <line x1="16.5" y1="16.5" x2="21" y2="21"></line>
+        </svg>
+        <input type="text" id="explorerFilterInput" class="explorer-filter-input" placeholder="Filter files" aria-label="Filter files in Explorer" autocomplete="off" spellcheck="false" disabled>
+        <span class="explorer-filter-count hidden" id="explorerFilterCount" aria-live="polite"></span>
+        <button type="button" class="explorer-filter-toggle" id="explorerFilterCaseBtn" title="Match Case" aria-label="Match Case" aria-pressed="false" disabled>Aa</button>
+        <button type="button" class="explorer-filter-toggle" id="explorerFilterRegexBtn" title="Use Regular Expression" aria-label="Use Regular Expression" aria-pressed="false" disabled>.*</button>
+        <button type="button" class="explorer-filter-clear hidden" id="explorerFilterClearBtn" title="Clear Filter" aria-label="Clear Filter">&times;</button>
+      </div>
       <div class="tree-view" id="treeView"></div>
     </aside>
     <div class="sidebar-resizer" id="sidebarResizer" role="separator" aria-orientation="vertical" aria-label="Resize file tree" title="Drag to resize"></div>

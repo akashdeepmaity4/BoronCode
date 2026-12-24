@@ -53,6 +53,20 @@ document.addEventListener('DOMContentLoaded', () => {
   let autoExpandTimer = null;
   let autoExpandFolderKey = null;
 
+  // Explorer file-filter state. Folder expansion is captured when filtering
+  // starts and restored when the filter is cleared; filterExpandedKeys tracks
+  // folders auto-expanded during the current filter session so a manual
+  // collapse is not undone by a later filesystem refresh.
+  let explorerFilterQuery = '';
+  let explorerFilterCaseSensitive = false;
+  let explorerFilterRegex = false;
+  let explorerFilterActive = false;
+  let explorerFilterTimer = null;
+  let explorerFilterRefreshQueued = false;
+  let savedFolderExpansion = null;
+  const filterExpandedKeys = new Set();
+  const EXPLORER_FILTER_DEBOUNCE_MS = 120;
+
   const el = (id) => document.getElementById(id);
   const monacoContainer = el('monacoContainer');
   const fileTabs = el('fileTabs');
@@ -63,6 +77,11 @@ document.addEventListener('DOMContentLoaded', () => {
   const filePicker = el('filePicker');
   const folderPicker = el('folderPicker');
   const treeView = el('treeView');
+  const explorerFilterInput = el('explorerFilterInput');
+  const explorerFilterClearBtn = el('explorerFilterClearBtn');
+  const explorerFilterCaseBtn = el('explorerFilterCaseBtn');
+  const explorerFilterRegexBtn = el('explorerFilterRegexBtn');
+  const explorerFilterCount = el('explorerFilterCount');
   const explorerContextMenu = el('explorerContextMenu');
   const sidebarResizer = el('sidebarResizer');
 
@@ -1279,6 +1298,7 @@ document.addEventListener('DOMContentLoaded', () => {
     selectedTreeRel = null;
     closeExplorerContextMenu();
     if (treeView) treeView.replaceChildren();
+    updateExplorerFilterEnabled();
     updateFolderSelection();
     updateExplorerSelection();
     stopWatchingWorkspace();
@@ -1353,6 +1373,23 @@ document.addEventListener('DOMContentLoaded', () => {
     if (folderPicker) folderPicker.click();
   }
 
+  // Native Windows title bar theming is handled by launcher.py via DWM;
+  // this is a no-op in browser mode and on non-Windows platforms.
+  function syncNativeTitleBarTheme() {
+    const api = window.pywebview && window.pywebview.api;
+    if (!api || typeof api.apply_titlebar_theme !== 'function') return;
+    const styles = window.getComputedStyle(document.body);
+    const bg = styles.getPropertyValue('--bg-header').trim();
+    const text = styles.getPropertyValue('--text-main').trim();
+    const isDark = !document.body.classList.contains('theme-light');
+    try { api.apply_titlebar_theme(bg, text, isDark); } catch (err) {}
+  }
+
+  function initNativeTitleBarTheme() {
+    syncNativeTitleBarTheme();
+    window.addEventListener('pywebviewready', syncNativeTitleBarTheme);
+  }
+
   function setTheme(themeClass) {
     const themes = ['theme-light', 'theme-dark', 'theme-amoled'];
     if (!themes.includes(themeClass)) return;
@@ -1366,6 +1403,7 @@ document.addEventListener('DOMContentLoaded', () => {
     saveThemePreference(themeClass);
     if (!appliedSyntaxColors) syncSyntaxColorInputsFromCss();
     applyMonacoSyntaxTheme();
+    syncNativeTitleBarTheme();
   }
 
   function readSyntaxColorsFromCss() {
@@ -2047,10 +2085,21 @@ document.addEventListener('DOMContentLoaded', () => {
     runFileBtn.addEventListener('click', () => routeUIAction('run-file'));
   }
 
-  if (notesToggleBtn) notesToggleBtn.addEventListener('click', () => sidebar.classList.toggle('collapsed'));
-  if (logoBtn) logoBtn.addEventListener('click', () => sidebar.classList.remove('collapsed'));
+  function toggleSidebarCollapsed() { sidebar.classList.toggle('collapsed'); }
+  if (notesToggleBtn) notesToggleBtn.addEventListener('click', toggleSidebarCollapsed);
+  if (logoBtn) {
+    logoBtn.addEventListener('click', toggleSidebarCollapsed);
+    logoBtn.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        toggleSidebarCollapsed();
+      }
+    });
+  }
   if (actionNewFileBtn) actionNewFileBtn.addEventListener('click', () => routeUIAction('new-file'));
   if (actionNewFolderBtn) actionNewFolderBtn.addEventListener('click', () => routeUIAction('new-folder'));
+  initExplorerFilter();
+  initNativeTitleBarTheme();
 
   // Folder picker -> build tree
   if (folderPicker) {
@@ -2140,6 +2189,293 @@ document.addEventListener('DOMContentLoaded', () => {
     treeView.appendChild(root);
     treeRootContainerEl = buildTreeNodes(treeData);
     treeView.appendChild(treeRootContainerEl);
+    filterExpandedKeys.clear();
+    savedFolderExpansion = null;
+    updateExplorerFilterEnabled();
+    applyExplorerFilter();
+  }
+
+  // ---- Explorer file filter ----
+  function mergeMatchRanges(ranges) {
+    if (ranges.length <= 1) return ranges;
+    const merged = [ranges[0].slice()];
+    for (let i = 1; i < ranges.length; i++) {
+      const last = merged[merged.length - 1];
+      const next = ranges[i];
+      if (next[0] <= last[1]) last[1] = Math.max(last[1], next[1]);
+      else merged.push(next.slice());
+    }
+    return merged;
+  }
+
+  function literalFilterMatcher(needle, caseSensitive, literalFallback = false) {
+    const haystack = caseSensitive ? needle : needle.toLowerCase();
+    const ranges = (name) => {
+      const text = caseSensitive ? name : name.toLowerCase();
+      const index = text.indexOf(haystack);
+      return index === -1 ? [] : [[index, index + haystack.length]];
+    };
+    return {
+      literalFallback,
+      matches: (name) => ranges(name).length > 0,
+      ranges,
+    };
+  }
+
+  function buildExplorerFilterMatcher() {
+    const query = explorerFilterQuery;
+    if (!query) return null;
+    if (!explorerFilterRegex) return literalFilterMatcher(query, explorerFilterCaseSensitive);
+    const flags = explorerFilterCaseSensitive ? '' : 'i';
+    try {
+      const testRe = new RegExp(query, flags);
+      return {
+        literalFallback: false,
+        matches: (name) => testRe.test(name),
+        ranges: (name) => {
+          const found = [];
+          const globalRe = new RegExp(query, flags + 'g');
+          let match;
+          while ((match = globalRe.exec(name)) !== null) {
+            if (match[0].length === 0) { globalRe.lastIndex++; continue; }
+            found.push([match.index, match.index + match[0].length]);
+          }
+          return mergeMatchRanges(found);
+        },
+      };
+    } catch (err) {
+      // An invalid pattern falls back to literal substring matching.
+      return literalFilterMatcher(query, explorerFilterCaseSensitive, true);
+    }
+  }
+
+  function syncExplorerFilterControls() {
+    const hasQuery = explorerFilterQuery.length > 0;
+    if (explorerFilterClearBtn) explorerFilterClearBtn.classList.toggle('hidden', !hasQuery);
+    if (explorerFilterCaseBtn) {
+      explorerFilterCaseBtn.classList.toggle('active', explorerFilterCaseSensitive);
+      explorerFilterCaseBtn.setAttribute('aria-pressed', String(explorerFilterCaseSensitive));
+      explorerFilterCaseBtn.title = explorerFilterCaseSensitive ? 'Match Case (Active)' : 'Match Case';
+    }
+    if (explorerFilterRegexBtn) {
+      explorerFilterRegexBtn.classList.toggle('active', explorerFilterRegex);
+      explorerFilterRegexBtn.setAttribute('aria-pressed', String(explorerFilterRegex));
+    }
+  }
+
+  function captureFolderExpansion() {
+    savedFolderExpansion = new Map();
+    treePathIndex.forEach((entry, key) => {
+      if (entry.isDir && entry.kidsEl) {
+        savedFolderExpansion.set(key, entry.kidsEl.style.display !== 'none');
+      }
+    });
+  }
+
+  function setFolderExpanded(entry, expanded) {
+    if (!entry.kidsEl || !entry.buttonEl) return;
+    entry.kidsEl.style.display = expanded ? 'block' : 'none';
+    const caret = entry.buttonEl.querySelector('span');
+    if (caret) caret.textContent = expanded ? '^ ' : 'v ';
+    entry.buttonEl.setAttribute('aria-expanded', String(!expanded));
+  }
+
+  function restoreFolderExpansion() {
+    if (!savedFolderExpansion) return;
+    savedFolderExpansion.forEach((expanded, key) => {
+      const entry = treePathIndex.get(key);
+      if (entry && entry.isDir && entry.kidsEl) setFolderExpanded(entry, expanded);
+    });
+    savedFolderExpansion = null;
+  }
+
+  function setFilterHidden(nodeEl, hidden) {
+    if (nodeEl) nodeEl.classList.toggle('filter-hidden', hidden);
+  }
+
+  function renderHighlightedLabel(entry, matcher) {
+    const label = entry.buttonEl && entry.buttonEl.querySelector('.tree-label');
+    if (!label) return;
+    const name = String(entry.name || '');
+    const ranges = matcher ? matcher.ranges(name) : [];
+    if (!ranges.length) {
+      if (label.textContent !== name) label.textContent = name;
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    let pos = 0;
+    ranges.forEach(([start, end]) => {
+      if (start > pos) frag.appendChild(document.createTextNode(name.slice(pos, start)));
+      const mark = document.createElement('mark');
+      mark.className = 'tree-match';
+      mark.textContent = name.slice(start, end);
+      frag.appendChild(mark);
+      pos = end;
+    });
+    if (pos < name.length) frag.appendChild(document.createTextNode(name.slice(pos)));
+    label.replaceChildren(frag);
+  }
+
+  function syncExplorerFilterEmptyState(show) {
+    if (!treeView) return;
+    const existing = treeView.querySelector('.explorer-filter-empty');
+    if (!show) {
+      if (existing) existing.remove();
+      return;
+    }
+    if (!existing) {
+      const empty = document.createElement('div');
+      empty.className = 'explorer-filter-empty';
+      empty.textContent = 'No matching files';
+      treeView.appendChild(empty);
+    }
+  }
+
+  function applyExplorerFilter() {
+    if (explorerFilterTimer) { clearTimeout(explorerFilterTimer); explorerFilterTimer = null; }
+    if (!treeView) return;
+
+    if (explorerFilterQuery && isProjectOpen() && !explorerFilterActive) {
+      captureFolderExpansion();
+    }
+    const active = Boolean(explorerFilterQuery && isProjectOpen());
+    explorerFilterActive = active;
+
+    if (!active) {
+      restoreFolderExpansion();
+      filterExpandedKeys.clear();
+      treePathIndex.forEach(entry => {
+        setFilterHidden(entry.buttonEl, false);
+        setFilterHidden(entry.kidsEl, false);
+        renderHighlightedLabel(entry, null);
+      });
+      if (explorerFilterCount) explorerFilterCount.classList.add('hidden');
+      syncExplorerFilterControls();
+      syncExplorerFilterEmptyState(false);
+      return;
+    }
+
+    const matcher = buildExplorerFilterMatcher();
+    if (explorerFilterRegexBtn) {
+      explorerFilterRegexBtn.title = matcher.literalFallback
+        ? 'Use Regular Expression (invalid pattern - matching literally)'
+        : 'Use Regular Expression (Active)';
+    }
+
+    // Bottom-up visibility: a file matches by name, a folder matches by name
+    // or by having visible descendants; a matching folder's own name makes
+    // all of its descendants visible unfiltered.
+    const childrenByParent = new Map();
+    treePathIndex.forEach(entry => {
+      const parentKey = pathCompareKey(entry.parentRel || '');
+      if (!childrenByParent.has(parentKey)) childrenByParent.set(parentKey, []);
+      childrenByParent.get(parentKey).push(entry);
+    });
+
+    const entryStates = new Map();
+    let visibleFiles = 0;
+
+    function evaluateEntries(parentKey, ancestorMatched) {
+      const children = childrenByParent.get(parentKey) || [];
+      let hasVisibleDescendant = false;
+      children.forEach(entry => {
+        const selfMatch = matcher.matches(String(entry.name || ''));
+        const unfilteredBranch = ancestorMatched || selfMatch;
+        const childResult = evaluateEntries(pathCompareKey(entry.relPath), unfilteredBranch);
+        const visible = unfilteredBranch || childResult.hasVisible;
+        entryStates.set(entry, { visible, hasVisibleDescendant: childResult.hasVisible });
+        if (visible) {
+          hasVisibleDescendant = true;
+          if (!entry.isDir) visibleFiles++;
+        }
+      });
+      return { hasVisible: hasVisibleDescendant };
+    }
+    evaluateEntries('', false);
+
+    treePathIndex.forEach(entry => {
+      const state = entryStates.get(entry) || { visible: false, hasVisibleDescendant: false };
+      setFilterHidden(entry.buttonEl, !state.visible);
+      setFilterHidden(entry.kidsEl, !state.visible);
+      renderHighlightedLabel(entry, matcher);
+      if (entry.isDir && state.visible && state.hasVisibleDescendant) {
+        const key = pathCompareKey(entry.relPath);
+        if (!filterExpandedKeys.has(key)) {
+          setFolderExpanded(entry, true);
+          filterExpandedKeys.add(key);
+        }
+      }
+    });
+
+    if (explorerFilterCount) {
+      explorerFilterCount.textContent = String(visibleFiles);
+      explorerFilterCount.title = visibleFiles + ' matching file' + (visibleFiles === 1 ? '' : 's');
+      explorerFilterCount.classList.remove('hidden');
+    }
+    syncExplorerFilterControls();
+    syncExplorerFilterEmptyState(visibleFiles === 0);
+  }
+
+  function updateExplorerFilterEnabled() {
+    const enabled = isProjectOpen();
+    [explorerFilterInput, explorerFilterCaseBtn, explorerFilterRegexBtn].forEach(control => {
+      if (control) control.disabled = !enabled;
+    });
+    if (!enabled) {
+      if (explorerFilterTimer) { clearTimeout(explorerFilterTimer); explorerFilterTimer = null; }
+      explorerFilterQuery = '';
+      explorerFilterCaseSensitive = false;
+      explorerFilterRegex = false;
+      if (explorerFilterInput) explorerFilterInput.value = '';
+      applyExplorerFilter();
+    }
+  }
+
+  function queueExplorerFilterRefresh() {
+    if (!explorerFilterActive || explorerFilterTimer || explorerFilterRefreshQueued) return;
+    explorerFilterRefreshQueued = true;
+    setTimeout(() => {
+      explorerFilterRefreshQueued = false;
+      applyExplorerFilter();
+    }, 0);
+  }
+
+  function initExplorerFilter() {
+    if (explorerFilterInput) {
+      explorerFilterInput.addEventListener('input', () => {
+        explorerFilterQuery = explorerFilterInput.value;
+        if (explorerFilterTimer) clearTimeout(explorerFilterTimer);
+        syncExplorerFilterControls();
+        explorerFilterTimer = setTimeout(() => {
+          explorerFilterTimer = null;
+          applyExplorerFilter();
+        }, EXPLORER_FILTER_DEBOUNCE_MS);
+      });
+    }
+    if (explorerFilterClearBtn) {
+      explorerFilterClearBtn.addEventListener('click', () => {
+        if (explorerFilterTimer) { clearTimeout(explorerFilterTimer); explorerFilterTimer = null; }
+        explorerFilterQuery = '';
+        if (explorerFilterInput) { explorerFilterInput.value = ''; explorerFilterInput.focus(); }
+        applyExplorerFilter();
+      });
+    }
+    if (explorerFilterCaseBtn) {
+      explorerFilterCaseBtn.addEventListener('click', () => {
+        explorerFilterCaseSensitive = !explorerFilterCaseSensitive;
+        applyExplorerFilter();
+        if (explorerFilterInput) explorerFilterInput.focus();
+      });
+    }
+    if (explorerFilterRegexBtn) {
+      explorerFilterRegexBtn.addEventListener('click', () => {
+        explorerFilterRegex = !explorerFilterRegex;
+        applyExplorerFilter();
+        if (explorerFilterInput) explorerFilterInput.focus();
+      });
+    }
+    updateExplorerFilterEnabled();
+    syncExplorerFilterControls();
   }
 
   function appendTreeIcon(button, iconName, label) {
@@ -2257,7 +2593,7 @@ document.addEventListener('DOMContentLoaded', () => {
         fb.draggable = true;
         fb.title = 'Drag to move';
         const caret = document.createElement('span');
-        caret.textContent = '^ ';
+        caret.textContent = 'v ';
         fb.appendChild(caret);
         appendTreeIcon(fb, 'folder.svg', 'Folder');
         const label = document.createElement('span');
@@ -2265,7 +2601,10 @@ document.addEventListener('DOMContentLoaded', () => {
         label.textContent = key;
         fb.appendChild(label);
         const kids = buildTreeNodes(node.children, depth + 1, relPath);
-        kids.style.display = 'block';
+        // Projects open with all folders collapsed; the filter can still
+        // auto-expand only the ancestors of matching entries.
+        kids.style.display = 'none';
+        fb.setAttribute('aria-expanded', 'true');
         fb.addEventListener('click', (e) => {
           e.stopPropagation();
           selectedTreeRel = relPath;
@@ -2304,7 +2643,9 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function pathCompareKey(p) {
-    const n = normalizePath(p || '').replace(/\/+$/, '');
+    // normalizePath('') returns null, so coerce before calling .replace().
+    // The empty key is used for the tree root when grouping/filtering entries.
+    const n = String(normalizePath(p) || '').replace(/\/+$/, '');
     // Windows absolute paths are case-insensitive; relative tree paths and
     // POSIX paths keep their case.
     return /^[A-Za-z]:\//.test(n) ? n.toLowerCase() : n;
@@ -2782,6 +3123,7 @@ document.addEventListener('DOMContentLoaded', () => {
     updateFolderSelection();
     updateExplorerSelection();
     if (newAbsNorm) authorizeDesktopTreePath(newAbsNorm);
+    queueExplorerFilterRefresh();
   }
 
   function relativePathForActiveFile() {
@@ -2951,6 +3293,7 @@ document.addEventListener('DOMContentLoaded', () => {
           && pathCompareKey(cleanRelPath(ev.path)) === pathCompareKey(activeRel));
       if (recreated) clearActiveFileDeleted();
     }
+    queueExplorerFilterRefresh();
     return true;
   }
 
@@ -2982,6 +3325,7 @@ document.addEventListener('DOMContentLoaded', () => {
     doomed.forEach(key => treePathIndex.delete(key));
     if (entry.buttonEl) entry.buttonEl.remove();
     if (entry.kidsEl) entry.kidsEl.remove();
+    queueExplorerFilterRefresh();
     return true;
   }
 
@@ -3079,6 +3423,7 @@ document.addEventListener('DOMContentLoaded', () => {
     updateFolderSelection();
     updateExplorerSelection();
     if (ev.absolutePath) authorizeDesktopTreePath(ev.absolutePath);
+    queueExplorerFilterRefresh();
     return true;
   }
 

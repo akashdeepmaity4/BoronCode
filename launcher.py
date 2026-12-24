@@ -29,13 +29,104 @@ except ImportError as e:
     sys.exit(1)
 
 
+def _dwm_colorref(hex_color):
+    """Convert '#RRGGBB' to the Windows COLORREF layout (0x00BBGGRR)."""
+    value = str(hex_color or '').strip().lstrip('#')
+    if len(value) != 6:
+        raise ValueError('Expected a 6-digit hex color')
+    red, green, blue = int(value[0:2], 16), int(value[2:4], 16), int(value[4:6], 16)
+    return (blue << 16) | (green << 8) | red
+
+
+def _find_boron_hwnd():
+    """Find the native Win32 handle of the pywebview window."""
+    try:
+        handle = getattr(webview.windows[0].native, 'Handle', None)
+        if handle:
+            return int(handle)
+    except Exception:
+        pass
+    try:
+        import ctypes
+        return int(ctypes.windll.user32.FindWindowW(None, 'Boron Code') or 0)
+    except Exception:
+        return 0
+
+
+def apply_titlebar_theme(bg_hex, text_hex, is_dark):
+    """Theme the native Windows title bar via DWM; no-op on other platforms.
+
+    Uses DWM caption/text/border colors on Windows 11 (and supported 10 builds),
+    falling back to DWMWA_USE_IMMERSIVE_DARK_MODE so Windows 10 still gets a
+    dark title bar instead of the default light grey. If both fail, the native
+    default title bar is left untouched. All calls are local OS APIs (offline).
+    """
+    if sys.platform != 'win32':
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        hwnd = _find_boron_hwnd()
+        if not hwnd:
+            return False
+        dwm = ctypes.windll.dwmapi
+        caption = _dwm_colorref(bg_hex)
+        text = _dwm_colorref(text_hex)
+
+        DWMWA_BORDER_COLOR = 34
+        DWMWA_CAPTION_COLOR = 35
+        DWMWA_TEXT_COLOR = 36
+        DWMWA_USE_IMMERSIVE_DARK_MODE = 20
+        DWMWA_USE_IMMERSIVE_DARK_MODE_LEGACY = 19
+
+        def set_attribute(attr, value, size):
+            return dwm.DwmSetWindowAttribute(
+                wintypes.HWND(hwnd), wintypes.DWORD(attr),
+                ctypes.byref(value), wintypes.DWORD(size),
+            ) == 0
+
+        colors_ok = True
+        for attr, color in ((DWMWA_CAPTION_COLOR, caption),
+                            (DWMWA_TEXT_COLOR, text),
+                            (DWMWA_BORDER_COLOR, caption)):
+            try:
+                if not set_attribute(attr, wintypes.DWORD(color), ctypes.sizeof(wintypes.DWORD)):
+                    colors_ok = False
+            except Exception:
+                colors_ok = False
+        if colors_ok:
+            return True
+
+        # Windows 10 fallback: immersive dark mode for dark themes, light for light.
+        dark_value = wintypes.BOOL(1 if is_dark else 0)
+        for attr in (DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_USE_IMMERSIVE_DARK_MODE_LEGACY):
+            try:
+                if set_attribute(attr, dark_value, ctypes.sizeof(wintypes.BOOL)):
+                    return True
+            except Exception:
+                continue
+        return False
+    except Exception as err:
+        print('BoronCode: native title bar theming unavailable:', err)
+        return False
+
+
 class DesktopFileApi:
     """Expose file operations only for files explicitly selected by the user."""
 
     def __init__(self):
         self._authorized_files = set()
         self._authorized_roots = set()
+        self._last_titlebar_theme = None
         self._lock = threading.Lock()
+
+    def apply_titlebar_theme(self, bg_hex, text_hex, is_dark):
+        """Called from the UI whenever the theme is loaded or changed."""
+        self._last_titlebar_theme = (bg_hex, text_hex, bool(is_dark))
+        return {
+            'status': 'success' if apply_titlebar_theme(bg_hex, text_hex, bool(is_dark)) else 'unavailable'
+        }
 
     @staticmethod
     def _normalize(path):
@@ -264,13 +355,19 @@ class DesktopFileApi:
             return {'status': 'error', 'message': str(error)}
 
 if __name__ == "__main__":
+    desktop_api = DesktopFileApi()
     window = webview.create_window(
         title="Boron Code",
         url=app,
         width=1920,
         height=1080,
         resizable=True,
-        js_api=DesktopFileApi(),
+        js_api=desktop_api,
+    )
+    # Retry applying the last theme once the native window handle is ready.
+    window.events.loaded += lambda: (
+        apply_titlebar_theme(*desktop_api._last_titlebar_theme)
+        if desktop_api._last_titlebar_theme else None
     )
     try:
         from app.app import workspace_watcher
