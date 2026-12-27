@@ -22,15 +22,27 @@ import atexit
 
 try:
     from .file_watcher import WorkspaceFileWatcher
+    from .config import (
+        CONFIG_PATH, EXECUTABLE_BASENAME, OS_KIND, load_config, save_config,
+        validate_storage_path, WINDOWS_EXECUTABLE_EXTENSIONS,
+    )
 except ImportError:  # run directly as `python app/app.py`
     from file_watcher import WorkspaceFileWatcher
+    from config import (
+        CONFIG_PATH, EXECUTABLE_BASENAME, OS_KIND, load_config, save_config,
+        validate_storage_path, WINDOWS_EXECUTABLE_EXTENSIONS,
+    )
 
 if getattr(sys, 'frozen', False):
     RESOURCE_ROOT = os.path.abspath(getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__))))
-    WORKSPACE_ROOT = os.path.dirname(os.path.abspath(sys.executable))
+    DEFAULT_WORKSPACE_ROOT = os.path.dirname(os.path.abspath(sys.executable))
 else:
     RESOURCE_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
-    WORKSPACE_ROOT = RESOURCE_ROOT
+    DEFAULT_WORKSPACE_ROOT = RESOURCE_ROOT
+
+CONFIG = load_config()
+DEFAULT_WORKSPACE_ROOT = CONFIG['storage_path']
+WORKSPACE_ROOT = CONFIG['storage_path']
 
 app = Flask(
     __name__,
@@ -172,13 +184,88 @@ def is_safe_relative_path(path_str):
 
 @app.route('/')
 def index():
-    return render_template('index.html')
+    return render_template(
+        'index.html', config=CONFIG, config_path=CONFIG_PATH,
+        executable_name=EXECUTABLE_BASENAME, os_kind=OS_KIND,
+    )
 
 
 @app.route('/apiform')
 @app.route('/apiform.html')
 def apiform():
     return render_template('apiform.html')
+
+
+@app.route('/config', methods=['GET', 'POST'])
+def config_settings():
+    """Read/update flat settings and apply storage_path as the active workspace."""
+    global CONFIG, WORKSPACE_ROOT
+    if request.method == 'POST':
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({'status': 'error', 'message': 'Expected a JSON object.'}), 400
+        if 'storage_path' in data:
+            try:
+                data['storage_path'] = validate_storage_path(data['storage_path'])
+            except ValueError as error:
+                return jsonify({'status': 'error', 'message': str(error)}), 400
+        try:
+            CONFIG = save_config(data)
+        except (OSError, ValueError) as error:
+            return jsonify({'status': 'error', 'message': str(error)}), 400
+    else:
+        CONFIG = load_config()
+
+    configured_root = CONFIG['storage_path']
+    root_changed = os.path.normcase(configured_root) != os.path.normcase(WORKSPACE_ROOT)
+    if root_changed:
+        WORKSPACE_ROOT = configured_root
+        workspace_watcher.start(WORKSPACE_ROOT)
+
+    return jsonify({
+        'status': 'success',
+        'config': CONFIG,
+        'path': CONFIG_PATH,
+        'storage_path': WORKSPACE_ROOT,
+        'rootChanged': root_changed,
+    })
+
+
+@app.route('/config/reload', methods=['POST'])
+def reload_config():
+    """Re-read config.json (e.g. after editing it directly) and apply changes."""
+    global CONFIG, WORKSPACE_ROOT
+    CONFIG = load_config()
+    configured_root = CONFIG['storage_path']
+    root_changed = os.path.normcase(configured_root) != os.path.normcase(WORKSPACE_ROOT)
+    if root_changed:
+        WORKSPACE_ROOT = configured_root
+        workspace_watcher.start(WORKSPACE_ROOT)
+    return jsonify({
+        'status': 'success',
+        'config': CONFIG,
+        'path': CONFIG_PATH,
+        'storage_path': WORKSPACE_ROOT,
+        'rootChanged': root_changed,
+    })
+
+
+def is_executable_path(path):
+    """Use host metadata to classify executable files (never infer in JS)."""
+    if OS_KIND == 'win32':
+        return os.path.splitext(path)[1].lower() in WINDOWS_EXECUTABLE_EXTENSIONS
+    return os.access(path, os.X_OK)
+
+
+def should_hide_tree_item(name, path=None):
+    """Apply server/host explorer exclusions consistently for tree entries."""
+    normalized_name = name.casefold() if OS_KIND in {'win32', 'darwin'} else name
+    if normalized_name.startswith('.git') or normalized_name == 'config.json':
+        return True
+    executable_name = EXECUTABLE_BASENAME.casefold() if OS_KIND in {'win32', 'darwin'} else EXECUTABLE_BASENAME
+    if normalized_name == executable_name:
+        return True
+    return bool(path and os.path.isfile(path) and is_executable_path(path))
 
 
 @app.route('/workspace-root', methods=['GET'])
@@ -372,14 +459,18 @@ def read_file():
 
 @app.route('/list-workspace', methods=['GET'])
 def list_workspace():
-    """List files (one level deep) in the workspace root."""
+    """List visible files (one level deep) with host executable metadata."""
     try:
         entries = []
         for name in sorted(os.listdir(WORKSPACE_ROOT)):
             full = os.path.join(WORKSPACE_ROOT, name)
-            if name.startswith('.git'):
+            if should_hide_tree_item(name, full):
                 continue
-            entries.append({'name': name, 'isDir': os.path.isdir(full)})
+            entries.append({
+                'name': name,
+                'isDir': os.path.isdir(full),
+                'is_executable': bool(os.path.isfile(full) and is_executable_path(full)),
+            })
         return jsonify({'status': 'success', 'root': WORKSPACE_ROOT, 'entries': entries})
     except Exception as e:
         return jsonify({'status': 'error', 'message': str(e)}), 500
@@ -468,6 +559,11 @@ def workspace_events():
                 except queue.Empty:
                     yield ': keep-alive\n\n'
                     continue
+                for event in payload.get('events', []):
+                    event_path = event.get('absolutePath')
+                    event['is_executable'] = bool(
+                        event_path and os.path.isfile(event_path) and is_executable_path(event_path)
+                    )
                 yield f"data: {json.dumps(payload)}\n\n"
         finally:
             workspace_watcher.unsubscribe(events_queue)

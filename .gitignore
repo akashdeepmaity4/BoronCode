@@ -1,5 +1,7 @@
 .env
+*.env
 .env.*
+config.json
 *.exe
 *.ini
 *.dll

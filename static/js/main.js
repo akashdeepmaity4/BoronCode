@@ -109,14 +109,141 @@ document.addEventListener('DOMContentLoaded', () => {
   const applyFontSizeBtn = el('applyFontSizeBtn');
   const boldToggle = el('boldToggle');
   const italicToggle = el('italicToggle');
+  const configEditorToggle = el('config-editor-toggle');
+  const configEditorPanel = el('config-editor-panel');
+  const configPathText = el('configPathText');
+  const configThemeInput = el('configThemeInput');
+  const configFontSizeInput = el('configFontSizeInput');
+  const configBoldInput = el('configBoldInput');
+  const configStoragePathInput = el('configStoragePathInput');
+  const configFormStatus = el('configFormStatus');
 
-  // ---- Persisted UI preferences ----
+  // ---- Persisted UI preferences (config.json is the source of truth) ----
   const THEME_STORAGE_KEY = 'boron.theme';
   const SYNTAX_COLORS_STORAGE_KEY = 'boron.syntaxColors';
   const FONT_SETTINGS_STORAGE_KEY = 'boron.fontSettings';
   const SIDEBAR_WIDTH_KEY = 'boron.sidebar.width';
   const SIDEBAR_DEFAULT_WIDTH = 240;
   const SIDEBAR_MIN_WIDTH = 160;
+  const EXPLORER_EXECUTABLE_NAME = String(window.__BORON_EXECUTABLE_NAME__ || '');
+  const EXPLORER_OS_KIND = String(window.__BORON_OS_KIND__ || '');
+
+  // Serialize writes so rapid UI changes cannot overwrite each other on disk.
+  let configSyncQueue = Promise.resolve();
+  function persistConfig(patch) {
+    configSyncQueue = configSyncQueue
+      .then(() => fetch('/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch)
+      }))
+      .then(res => res.ok ? res.json() : null)
+      .then(data => {
+        if (data && data.status === 'success') {
+          window.__BORON_CONFIG__ = data.config;
+          populateConfigForm(data.config);
+        }
+      })
+      .catch(err => console.warn('[config] sync failed:', err));
+    return configSyncQueue;
+  }
+
+  function isAbsoluteFilesystemPath(path) {
+    return typeof path === 'string'
+      && (/^(?:[A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+|\/)/).test(path);
+  }
+
+  async function persistStoragePath(path) {
+    if (!isAbsoluteFilesystemPath(path)) {
+      showStatus('Folder opened for this session only; this browser did not provide an absolute path, so storage_path was not persisted.', 'warn');
+      return false;
+    }
+    try {
+      const response = await fetch('/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ storage_path: path }),
+      });
+      const data = await response.json();
+      if (!response.ok || data.status !== 'success') {
+        throw new Error(data.message || 'Storage folder could not be saved.');
+      }
+      window.__BORON_CONFIG__ = data.config;
+      populateConfigForm(data.config, data.path);
+      if (data.rootChanged) {
+        window.dispatchEvent(new CustomEvent('boron-config-reloaded', { detail: data }));
+      }
+      showStatus('Storage folder saved to config.json: ' + data.storage_path, 'success');
+      return true;
+    } catch (err) {
+      showStatus('Folder opened, but storage_path was not persisted: ' + (err.message || err), 'warn');
+      return false;
+    }
+  }
+
+  function setConfigFormStatus(message, isError) {
+    if (!configFormStatus) return;
+    configFormStatus.textContent = message || '';
+    configFormStatus.classList.toggle('error', Boolean(isError));
+  }
+
+  function populateConfigForm(config, path) {
+    if (configPathText && path) configPathText.textContent = path;
+    if (!config || typeof config !== 'object') return;
+    if (configThemeInput) configThemeInput.value = config.theme || 'dark';
+    if (configFontSizeInput) configFontSizeInput.value = String(config.font_size ?? 15);
+    if (configBoldInput) configBoldInput.checked = Boolean(config.bold);
+    if (configStoragePathInput) configStoragePathInput.value = config.storage_path || '';
+  }
+
+  async function applyConfigResponse(data) {
+    window.__BORON_CONFIG__ = data.config;
+    populateConfigForm(data.config, data.path);
+    const appliedTheme = applyConfigToUI(data.config);
+    if (!appliedTheme) syncSyntaxColorInputsFromCss();
+    if (data.rootChanged) {
+      window.dispatchEvent(new CustomEvent('boron-config-reloaded', { detail: data }));
+    }
+  }
+
+  async function saveConfigForm() {
+    const patch = {
+      theme: (configThemeInput && configThemeInput.value || '').trim(),
+      storage_path: (configStoragePathInput && configStoragePathInput.value || '').trim(),
+      font_size: configFontSizeInput ? configFontSizeInput.value : 15,
+      bold: Boolean(configBoldInput && configBoldInput.checked),
+    };
+    configSyncQueue = configSyncQueue.then(async () => {
+      try {
+        const res = await fetch('/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(patch)
+        });
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.message || 'Save failed');
+        await applyConfigResponse(data);
+        setConfigFormStatus('Saved and applied to config.json.');
+        showStatus('Settings saved to config.json.');
+      } catch (err) {
+        setConfigFormStatus('Could not save: ' + (err.message || err), true);
+      }
+    });
+    return configSyncQueue;
+  }
+
+  async function reloadConfigForm() {
+    try {
+      const res = await fetch('/config/reload', { method: 'POST' });
+      const data = await res.json();
+      if (data.status !== 'success') throw new Error(data.message || 'Reload failed');
+      await applyConfigResponse(data);
+      setConfigFormStatus('Reloaded from config.json.');
+      showStatus('Reloaded config.json.');
+    } catch (err) {
+      setConfigFormStatus('Could not reload: ' + (err.message || err), true);
+    }
+  }
 
   function clampSidebarWidth(width) {
     const max = Math.min(800, Math.floor(window.innerWidth * 0.7));
@@ -155,9 +282,7 @@ document.addEventListener('DOMContentLoaded', () => {
         try { sidebarResizer.releasePointerCapture(event.pointerId); } catch (err) { }
       }
       const width = parseInt(sidebar.style.width || '', 10);
-      if (Number.isFinite(width)) {
-        try { localStorage.setItem(SIDEBAR_WIDTH_KEY, String(clampSidebarWidth(width))); } catch (err) { }
-      }
+      if (Number.isFinite(width)) applySidebarWidth(width, true);
     };
 
     sidebarResizer.addEventListener('pointerdown', (event) => {
@@ -194,13 +319,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function saveThemePreference(themeClass) {
     try { localStorage.setItem(THEME_STORAGE_KEY, themeClass); } catch (err) { }
+    const configTheme = ({ 'theme-light': 'light', 'theme-dark': 'dark', 'theme-amoled': 'amoled' })[themeClass];
+    if (configTheme) persistConfig({ theme: configTheme });
   }
 
   function restoreThemePreference() {
     try {
       const saved = localStorage.getItem(THEME_STORAGE_KEY);
       if (['theme-light', 'theme-dark', 'theme-amoled'].includes(saved)) {
-        setTheme(saved);
+        setTheme(saved, false);
         return true;
       }
     } catch (err) { }
@@ -237,16 +364,18 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function getFontSettingsFromControls() {
-    const parsedSize = parseInt((fontSizeInput && fontSizeInput.value) || '14', 10);
+    const parsedSize = parseInt((fontSizeInput && fontSizeInput.value) || '15', 10);
     return {
-      fontSize: Number.isFinite(parsedSize) ? Math.min(72, Math.max(8, parsedSize)) : 14,
+      fontSize: Number.isFinite(parsedSize) ? Math.min(72, Math.max(8, parsedSize)) : 15,
       bold: Boolean(boldToggle && boldToggle.checked),
       italic: Boolean(italicToggle && italicToggle.checked),
     };
   }
 
   function saveFontSettingsPreference() {
-    try { localStorage.setItem(FONT_SETTINGS_STORAGE_KEY, JSON.stringify(getFontSettingsFromControls())); } catch (err) { }
+    const settings = getFontSettingsFromControls();
+    try { localStorage.setItem(FONT_SETTINGS_STORAGE_KEY, JSON.stringify(settings)); } catch (err) { }
+    persistConfig({ font_size: settings.fontSize, bold: settings.bold });
   }
 
   function applyMonacoFontSettings() {
@@ -272,6 +401,24 @@ document.addEventListener('DOMContentLoaded', () => {
       if (boldToggle && typeof parsed.bold === 'boolean') boldToggle.checked = parsed.bold;
       if (italicToggle && typeof parsed.italic === 'boolean') italicToggle.checked = parsed.italic;
     } catch (err) { }
+  }
+
+  // Apply effective config.json settings to the UI without writing back.
+  // Returns true when a valid theme was applied.
+  function applyConfigToUI(config) {
+    if (!config || typeof config !== 'object') return false;
+    let appliedTheme = false;
+    const themeClass = ({ light: 'theme-light', dark: 'theme-dark', amoled: 'theme-amoled' })[config.theme];
+    if (themeClass) {
+      setTheme(themeClass, false);
+      appliedTheme = true;
+    }
+    if (Number.isFinite(Number(config.font_size)) && fontSizeInput) {
+      fontSizeInput.value = String(Math.min(72, Math.max(8, parseInt(config.font_size, 10))));
+    }
+    if (typeof config.bold === 'boolean' && boldToggle) boldToggle.checked = config.bold;
+    applyMonacoFontSettings();
+    return appliedTheme;
   }
 
   const syntaxTokenRules = {
@@ -830,13 +977,18 @@ document.addEventListener('DOMContentLoaded', () => {
     else if (isFallbackReady && fallbackEditor) fallbackEditor.focus();
   }
 
-  // Restore user preferences before the editor is created so theme,
-  // highlight, and font settings apply to the initial editor instance.
-  const hadSavedTheme = restoreThemePreference();
+  // Apply config.json before the editor is created so theme, highlight, and
+  // font settings apply to the initial editor instance; localStorage is only
+  // a fallback when config.json is unavailable (e.g. plain file:// preview).
+  const bootConfig = window.__BORON_CONFIG__ || null;
+  populateConfigForm(bootConfig, window.__BORON_CONFIG_PATH__);
+  restoreThemePreference();
   restoreSyntaxColorsPreference();
-  if (!hadSavedTheme || !appliedSyntaxColors) syncSyntaxColorInputsFromCss();
   restoreFontSettingsPreference();
   restoreSidebarWidth();
+  const hadSavedTheme = applyConfigToUI(bootConfig) || Boolean(document.body.classList.contains('theme-light')
+    || document.body.classList.contains('theme-dark') || document.body.classList.contains('theme-amoled'));
+  if (!hadSavedTheme || !appliedSyntaxColors) syncSyntaxColorInputsFromCss();
   initSidebarResize();
   initMonaco();
 
@@ -892,7 +1044,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function showExplorerContextMenu(entry, event) {
-    if (!explorerContextMenu || !entry) return;
+    if (!explorerContextMenu || !entry || isHiddenExplorerItem(entry.name, entry.node)) return;
     selectedTreeRel = entry.relPath;
     selectedFolderRel = entry.isDir ? entry.relPath : null;
     updateFolderSelection();
@@ -906,6 +1058,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function beginInlineRename(entry) {
     if (!entry || !entry.buttonEl) return;
+    if (isHiddenExplorerItem(entry.name, entry.node)) return;
     closeExplorerContextMenu();
     const button = entry.buttonEl;
     const label = button.querySelector('.tree-label');
@@ -1174,7 +1327,10 @@ document.addEventListener('DOMContentLoaded', () => {
         currentRootHandle = null;
         selectedFolderRel = null;
         renderTree(currentRootDir, buildDesktopTree(created.tree));
-        if (currentRootPath) watchWorkspaceAt(currentRootPath);
+        if (currentRootPath) {
+          await persistStoragePath(currentRootPath);
+          watchWorkspaceAt(currentRootPath);
+        }
         showStatus('Project root created: ' + (currentRootPath || currentRootDir), 'success');
         return;
       }
@@ -1189,7 +1345,7 @@ document.addEventListener('DOMContentLoaded', () => {
         selectedFolderRel = null;
         renderTree(currentRootDir, await buildHandleTree(created));
         stopWatchingWorkspace();
-        showStatus('Project root created: ' + name, 'success');
+        showStatus('Project root created for this session only; no absolute path was available, so storage_path was not persisted.', 'warn');
         return;
       }
       if (folderPicker) folderPicker.click();
@@ -1343,7 +1499,10 @@ document.addEventListener('DOMContentLoaded', () => {
         currentRootPath = result.path || '';
         currentTreeProvider = 'desktop';
         renderTree(result.name, buildDesktopTree(result.tree));
-        if (currentRootPath) watchWorkspaceAt(currentRootPath);
+        if (currentRootPath) {
+          await persistStoragePath(currentRootPath);
+          watchWorkspaceAt(currentRootPath);
+        }
         else stopWatchingWorkspace();
       } catch (err) { showStatus('Could not open folder: ' + err, 'error'); }
       return;
@@ -1356,6 +1515,7 @@ document.addEventListener('DOMContentLoaded', () => {
         currentTreeProvider = 'handle';
         currentRootHandle = directoryHandle;
         renderTree(directoryHandle.name, await buildHandleTree(directoryHandle));
+        showStatus('Folder opened for this session only; this browser did not provide an absolute path, so storage_path was not persisted.', 'warn');
         // The browser File System Access API does not expose the folder's
         // absolute path, so the server cannot watch it directly. If this
         // folder is the server workspace itself (same root name), the
@@ -1390,7 +1550,7 @@ document.addEventListener('DOMContentLoaded', () => {
     window.addEventListener('pywebviewready', syncNativeTitleBarTheme);
   }
 
-  function setTheme(themeClass) {
+  function setTheme(themeClass, persist = true) {
     const themes = ['theme-light', 'theme-dark', 'theme-amoled'];
     if (!themes.includes(themeClass)) return;
     document.body.classList.remove(...themes);
@@ -1400,7 +1560,7 @@ document.addEventListener('DOMContentLoaded', () => {
         item.setAttribute('aria-checked', String(item.dataset.theme === themeClass));
       });
     }
-    saveThemePreference(themeClass);
+    if (persist) saveThemePreference(themeClass);
     if (!appliedSyntaxColors) syncSyntaxColorInputsFromCss();
     applyMonacoSyntaxTheme();
     syncNativeTitleBarTheme();
@@ -1785,6 +1945,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.querySelectorAll('.menu-item[aria-expanded]').forEach(btn => btn.setAttribute('aria-expanded', 'false'));
     if (fontSettingsPanel) fontSettingsPanel.classList.add('hidden');
     if (themeTweakerPanel) themeTweakerPanel.classList.add('hidden');
+    if (configEditorPanel) configEditorPanel.classList.add('hidden');
   }
 
   function bindMenuToggle(btn, dropdown) {
@@ -1878,17 +2039,44 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  // Settings subpanel
+  // Settings subpanels
   if (fontSettingsPanel) fontSettingsPanel.addEventListener('click', (e) => e.stopPropagation());
   if (themeTweakerPanel) themeTweakerPanel.addEventListener('click', (e) => e.stopPropagation());
+  if (configEditorPanel) configEditorPanel.addEventListener('click', (e) => e.stopPropagation());
   if (themeTweakerToggle && themeTweakerPanel) {
     themeTweakerToggle.addEventListener('click', (e) => {
       e.stopPropagation();
       const isHidden = themeTweakerPanel.classList.contains('hidden');
       themeTweakerPanel.classList.toggle('hidden');
       if (fontSettingsPanel && isHidden) fontSettingsPanel.classList.add('hidden');
+      if (configEditorPanel && isHidden) configEditorPanel.classList.add('hidden');
     });
   }
+  if (configEditorToggle && configEditorPanel) {
+    configEditorToggle.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const isHidden = configEditorPanel.classList.contains('hidden');
+      configEditorPanel.classList.toggle('hidden');
+      if (isHidden) {
+        if (fontSettingsPanel) fontSettingsPanel.classList.add('hidden');
+        if (themeTweakerPanel) themeTweakerPanel.classList.add('hidden');
+        populateConfigForm(window.__BORON_CONFIG__, window.__BORON_CONFIG_PATH__);
+        setConfigFormStatus('');
+      }
+    });
+  }
+  [configThemeInput, configFontSizeInput, configBoldInput, configStoragePathInput].forEach(input => {
+    if (input) input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        saveConfigForm();
+      }
+    });
+  });
+  const saveConfigFormBtn = el('saveConfigFormBtn');
+  const reloadConfigFormBtn = el('reloadConfigFormBtn');
+  if (saveConfigFormBtn) saveConfigFormBtn.addEventListener('click', saveConfigForm);
+  if (reloadConfigFormBtn) reloadConfigFormBtn.addEventListener('click', reloadConfigForm);
   if (applySyntaxThemeBtn) {
     applySyntaxThemeBtn.addEventListener('click', () => {
       appliedSyntaxColors = syntaxColorInputs.reduce((colors, input) => {
@@ -1905,7 +2093,10 @@ document.addEventListener('DOMContentLoaded', () => {
     fontSettingsToggle.addEventListener('click', (e) => {
       e.stopPropagation();
       fontSettingsPanel.classList.toggle('hidden');
-      if (!fontSettingsPanel.classList.contains('hidden') && themeTweakerPanel) themeTweakerPanel.classList.add('hidden');
+      if (!fontSettingsPanel.classList.contains('hidden')) {
+        if (themeTweakerPanel) themeTweakerPanel.classList.add('hidden');
+        if (configEditorPanel) configEditorPanel.classList.add('hidden');
+      }
     });
   }
   if (applyFontSizeBtn && fontSizeInput) {
@@ -1926,6 +2117,14 @@ document.addEventListener('DOMContentLoaded', () => {
     applyFallbackEditorOptions();
     saveFontSettingsPreference();
   });
+
+  const reloadConfigItem = el('reload-config-item');
+  if (reloadConfigItem) {
+    reloadConfigItem.addEventListener('click', (e) => {
+      e.stopPropagation();
+      reloadConfigForm();
+    });
+  }
 
   // Global shortcuts captured before editor/widget keybinding handling.
   document.addEventListener('keydown', (e) => {
@@ -2113,8 +2312,9 @@ document.addEventListener('DOMContentLoaded', () => {
       const tree = {};
       files.forEach(file => {
         const rel = normalizePath(file.webkitRelativePath);
-        if (rel.includes('/.git/') || rel.startsWith('.git/')) return;
-        const parts = rel.split('/'); parts.shift();
+        const parts = rel.split('/');
+        if (parts.some(part => isHiddenExplorerItem(part, null))) return;
+        parts.shift();
         let cur = tree;
         parts.forEach((part, i) => {
           if (i === parts.length - 1) cur[part] = { __type__: 'file', fileObj: file };
@@ -2122,6 +2322,7 @@ document.addEventListener('DOMContentLoaded', () => {
         });
       });
       renderTree(rootName, tree);
+      showStatus('Folder opened for this session only; the browser did not provide an absolute path, so storage_path was not persisted.', 'warn');
       // <input webkitdirectory> exposes no absolute path to watch; keep
       // the server watcher only when this is the server workspace itself.
       if (!isServerWatchRootName(rootName)) stopWatchingWorkspace();
@@ -2132,7 +2333,7 @@ document.addEventListener('DOMContentLoaded', () => {
   async function buildHandleTree(directoryHandle) {
     const tree = {};
     for await (const [name, handle] of directoryHandle.entries()) {
-      if (name === '.git') continue;
+      if (isHiddenExplorerItem(name, null)) continue;
       if (handle.kind === 'directory') {
         tree[name] = {
           __type__: 'dir',
@@ -2156,13 +2357,33 @@ document.addEventListener('DOMContentLoaded', () => {
     const tree = {};
     Object.keys(source || {}).forEach(name => {
       const value = source[name];
+      if (isHiddenExplorerItem(name, value)) return;
       if (value && value.__desktop_path__) {
-        tree[name] = { __type__: 'file', desktopPath: value.__desktop_path__ };
+        tree[name] = {
+          __type__: 'file',
+          desktopPath: value.__desktop_path__,
+          is_executable: Boolean(value.__is_executable__),
+        };
       } else {
         tree[name] = { __type__: 'dir', children: buildDesktopTree(value) };
       }
     });
     return tree;
+  }
+
+  function isHiddenExplorerItem(name, node) {
+    if (!name) return true;
+    const normalized = String(name);
+    const insensitive = EXPLORER_OS_KIND === 'win32' || EXPLORER_OS_KIND === 'darwin';
+    const comparable = insensitive ? normalized.toLowerCase() : normalized;
+    const executableName = insensitive
+      ? EXPLORER_EXECUTABLE_NAME.toLowerCase()
+      : EXPLORER_EXECUTABLE_NAME;
+    return comparable.startsWith('.git')
+      || comparable === 'config.json'
+      || (executableName && comparable === executableName)
+      || Boolean(node && node.is_executable)
+      || Boolean(node && node.__is_executable__);
   }
 
   function renderTree(rootName, treeData) {
@@ -2513,6 +2734,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function openTreeFileNode(node, key, shouldFocus = false) {
+    if (isHiddenExplorerItem(key, node)) return;
     if (node.fileHandle) {
       node.fileHandle.getFile().then(file => file.text()).then(content => {
         openFileDocument(null, node.fileHandle, key, node.parentHandle, content, shouldFocus);
@@ -2566,6 +2788,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (depth > 0) container.dataset.depth = String(depth);
     Object.keys(nodeObj).forEach(key => {
       const node = nodeObj[key];
+      if (isHiddenExplorerItem(key, node)) return;
       const relPath = parentRel ? parentRel + '/' + key : key;
       if (node.__type__ === 'file') {
         const btn = document.createElement('button');
@@ -3257,9 +3480,10 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!currentTreeData) return false;
     const rel = cleanRelPath(ev.path);
     if (!rel || isIgnoredTreePath(rel)) return false;
+    const name = rel.split('/').pop();
+    if (isHiddenExplorerItem(name, { is_executable: ev.is_executable })) return false;
     if (treePathIndex.has(pathCompareKey(rel))) return false;
     const parentRel = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
-    const name = rel.split('/').pop();
     if (!name) return false;
     const parentEntry = getParentTreeEntry(parentRel);
     // Only insert when the parent directory is already loaded in the tree
@@ -3279,6 +3503,7 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       : {
         __type__: 'file',
+        is_executable: Boolean(ev.is_executable),
         ...(ev.absolutePath ? { desktopPath: ev.absolutePath } : {}),
         ...(ev.fileHandle ? { fileHandle: ev.fileHandle, handle: ev.fileHandle, parentHandle: ev.parentHandle } : {}),
       };
@@ -3340,6 +3565,10 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!currentTreeData) return false;
     const newRel = cleanRelPath(ev.path);
     if (!newRel) return false;
+    const newName = newRel.split('/').pop();
+    if (isHiddenExplorerItem(newName, { is_executable: ev.is_executable })) {
+      return removeDeletedTreeNode({ path: ev.oldPath, absolutePath: ev.oldAbsolutePath });
+    }
     const entry = findEntryByRelOrAbsolute(ev.oldPath, ev.oldAbsolutePath);
     if (!entry) {
       // A drag-and-drop move updates the tree locally before the filesystem
@@ -3355,7 +3584,6 @@ document.addEventListener('DOMContentLoaded', () => {
       return removeDeletedTreeNode({ path: oldRel, absolutePath: ev.oldAbsolutePath });
     }
 
-    const newName = newRel.split('/').pop();
     const newParentRel = newRel.includes('/') ? newRel.slice(0, newRel.lastIndexOf('/')) : '';
     const destExisting = treePathIndex.get(pathCompareKey(newRel));
     if (destExisting && destExisting !== entry) {

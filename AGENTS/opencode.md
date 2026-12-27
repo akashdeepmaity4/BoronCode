@@ -17,6 +17,7 @@ It is intentionally factual and code-oriented. **No secrets/keys shall be stored
 - `launcher.py` - desktop entrypoint (pywebview). Adds `--boron-run-python <script>` execution shim used by frozen builds.
 - `app/app.py` - Flask backend: routes, path safety, run/terminal logic, AI provider calls, workspace watcher wiring/SSE.
 - `app/file_watcher.py` - native filesystem watcher (`watchdog`) with debounce/coalescing; emits batch events to SSE subscribers.
+- `app/config.py` - generates/loads/validates user-editable sidecar `config.json` beside the standalone app or source checkout; migrates known legacy settings once.
 - `app/__init__.py` - package marker (empty).
 - `templates/index.html` - main UI shell (menus, sidebar tree, editor container, AI popup, dialogs). Includes `apiform.html`.
 - `templates/apiform.html` - AI Hub modal fragment (external API + local model/gateway config).
@@ -51,6 +52,25 @@ It is intentionally factual and code-oriented. **No secrets/keys shall be stored
   - source: repo root (parent of `app/`)
 - `WORKSPACE_ROOT` (backend): frozen executable dir, else repo root.
 - `launcher.py` special mode: `python launcher.py --boron-run-python <script>` executes script via `runpy.run_path(..., run_name='__main__')` (used when no system Python found for frozen run).
+
+### Settings / `config.json` (sidecar, cross-platform)
+- `app/config.py`: `CONFIG_DIR`/`CONFIG_PATH` are computed by `default_config_dir()`, generated or migrated on first run (`load_config`), merged/validated on writes (`save_config`), and exposed over `GET/POST /config` + `POST /config/reload` in `app/app.py`. `WORKSPACE_ROOT` comes from `workspaceRoot` in config (empty = `DEFAULT_WORKSPACE_ROOT`) and the watcher restarts on root change.
+- Sidecar location (Python path resolution):
+
+| OS / launch type | Config location | Path resolution |
+| :-- | :-- | :-- |
+| Windows standalone | Beside the resolved executable (`sys.executable`) | `os.path.realpath(os.path.abspath(sys.executable))`, then parent directory |
+| Windows source | Repo root, beside `launcher.py` | Resolve `app/config.py` to `../launcher.py`, then parent directory |
+| Linux AppImage | Beside the AppImage file | `APPIMAGE` environment path, resolved with `realpath` |
+| Other Linux standalone | Beside the resolved executable | `sys.executable` resolved with `realpath` |
+| Linux source | Repo root, beside `launcher.py` | Resolve `app/config.py` to `../launcher.py`, then parent directory |
+| macOS `.app` | Beside the `.app` bundle, never inside its signed `Contents` tree | Walk executable path for `Contents/MacOS`, then take the bundle's parent directory |
+| macOS standalone/source | Beside the resolved executable / beside `launcher.py` | `sys.executable` for frozen builds; source tree path otherwise |
+
+- The sidecar directory must be writable, including when a `config.json` already exists, because saves use an atomic replacement. Startup fails with a platform dialog when it is not writable; Linux tries `zenity`, `kdialog`, then Tkinter, and falls back to stderr if no dialog is available. Do not silently fall back to a per-user path. A mounted read-only DMG or protected install directory therefore needs to be copied/moved to a writable location before launch.
+- If no sidecar exists, known legacy per-user config paths are checked once: `%APPDATA%\BoronCode\config.json` on Windows, `$XDG_CONFIG_HOME/BoronCode/config.json` (default `~/.config/BoronCode/config.json`) on Linux, and `~/Library/Application Support/BoronCode/config.json` on macOS. A valid legacy file is normalized and copied to the sidecar; otherwise defaults are written. An existing sidecar always wins and legacy files are left untouched.
+- Keys: `theme` (`theme-light|theme-dark|theme-amoled`), `syntaxColors` (token -> `#RRGGBB`), `fontSettings` (`fontSize` 8..72, `bold`, `italic`), `sidebarWidth` (160..800), `workspaceRoot` (absolute folder path or `""`).
+- UI: header **Settings → Edit Config (GUI)** opens `#config-editor-panel` (text/JSON form in `templates/index.html`), wired in `static/js/main.js` (`populateConfigForm`, `saveConfigForm`, `reloadConfigForm`). Theme/syntax/font/sidebar controls also write back via `persistConfig`; `window.__BORON_CONFIG__` and `window.__BORON_CONFIG_PATH__` are injected on page render.
 
 ## 4) Backend (`app/app.py`)
 
@@ -374,6 +394,7 @@ General response shape: `{ "status": "success"|"error"|"warning"|..., ... }` (va
 - Run/terminal behavior: `app/app.py` (`/run-file`, `/run-c-in-terminal`, interpreter/compiler discovery) + frontend run actions.
 - AI provider/model handling: backend AI helpers/routes in `app/app.py`; UI/config in `templates/apiform.html` and AI section of `static/js/main.js`.
 - Styling/theme/syntax colors: `static/css/style.css`, theme variables in `:root`/theme classes, Monaco theme sync in `main.js`.
+- Config path/defaults/validation or Settings GUI form: `app/config.py`, `/config` routes in `app/app.py`, `#config-editor-panel` in `templates/index.html`, config form helpers in `static/js/main.js`.
 
 ## 12) Known implementation details / caveats (useful for small fixes)
 - Backend has two C execution helpers: `run_c_file()` (capture, timeout) and `run_c_file_in_terminal()` (interactive terminal). Current routes use terminal path.

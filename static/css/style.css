@@ -1052,6 +1052,90 @@ body.sidebar-resizing .sidebar {
   gap: 6px;
 }
 
+/* ---- Config.json GUI form ---- */
+.config-editor-panel {
+  width: 420px;
+  max-width: min(90vw, 420px);
+  max-height: 72vh;
+  overflow-y: auto;
+}
+
+.config-editor-panel .setting-row {
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.config-editor-panel .setting-row label:first-child {
+  flex: 0 0 120px;
+  color: var(--text-muted);
+}
+
+.config-editor-panel input[type="text"],
+.config-editor-panel input[type="number"] {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--bg-dark);
+  color: var(--text-main);
+  font-size: 12px;
+  font-family: inherit;
+}
+
+.config-editor-panel input[type="number"] {
+  flex: 0 0 64px;
+}
+
+.config-path-line {
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.config-path-line code {
+  color: var(--text-main);
+}
+
+.config-colors-row {
+  margin-top: 2px;
+}
+
+.config-json-input {
+  width: 100%;
+  box-sizing: border-box;
+  font-family: monospace !important;
+}
+
+.config-form-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.config-form-actions .subpanel-btn {
+  flex: 1;
+  padding: 5px 10px;
+}
+
+.config-form-actions .secondary-btn {
+  background: var(--bg-hover);
+  color: var(--text-main);
+}
+
+.config-form-status {
+  min-height: 14px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.config-form-status.error {
+  color: #ff6b6b;
+}
+
 /* ---- AI Hub overlay (apiform) ---- */
 .apiform-overlay {
   position: fixed;

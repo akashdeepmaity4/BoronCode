@@ -1,9 +1,6 @@
-"""
-Actual launcher script - webview runner
-"""
-
 import os
 import shutil
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -19,10 +16,65 @@ if __name__ == "__main__" and len(sys.argv) == 3 and sys.argv[1] == '--boron-run
 import threading
 import webview
 
+from app.config import ConfigPathError
+
+
+def _show_config_startup_error(message):
+    """Show a platform dialog when possible, with stderr as the final fallback."""
+    title = 'Boron Code could not start'
+    if sys.platform == 'win32':
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, message, title, 0x10)
+            return
+        except Exception:
+            pass
+    elif sys.platform == 'darwin':
+        escaped = message.replace('\\', '\\\\').replace('"', '\\"').replace('\n', ' ')
+        script = f'display alert "{title}" message "{escaped}" as critical'
+        try:
+            result = subprocess.run(
+                ['osascript', '-e', script], stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, check=False,
+            )
+            if result.returncode == 0:
+                return
+        except OSError:
+            pass
+    else:
+        for dialog, args in (
+            ('zenity', ['--error', f'--title={title}', f'--text={message}']),
+            ('kdialog', ['--error', message, '--title', title]),
+        ):
+            executable = shutil.which(dialog)
+            if executable:
+                try:
+                    result = subprocess.run(
+                        [executable, *args], stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL, check=False,
+                    )
+                    if result.returncode == 0:
+                        return
+                except OSError:
+                    pass
+        try:
+            from tkinter import messagebox
+            messagebox.showerror(title, message)
+            return
+        except Exception:
+            pass
+    print(f'{title}: {message}', file=sys.stderr)
+
+
 try:
-    from app.app import app, move_to_system_trash
+    from app.app import (
+        app, is_executable_path, move_to_system_trash, should_hide_tree_item,
+    )
 
     print("Successfully imported app and DesktopApi from app.app")
+except ConfigPathError as e:
+    _show_config_startup_error(str(e))
+    sys.exit(1)
 except ImportError as e:
     print(f"Import error: {e}")
     print("Files in current directory:", os.listdir("."))
@@ -30,7 +82,6 @@ except ImportError as e:
 
 
 def _dwm_colorref(hex_color):
-    """Convert '#RRGGBB' to the Windows COLORREF layout (0x00BBGGRR)."""
     value = str(hex_color or '').strip().lstrip('#')
     if len(value) != 6:
         raise ValueError('Expected a 6-digit hex color')
@@ -54,13 +105,7 @@ def _find_boron_hwnd():
 
 
 def apply_titlebar_theme(bg_hex, text_hex, is_dark):
-    """Theme the native Windows title bar via DWM; no-op on other platforms.
-
-    Uses DWM caption/text/border colors on Windows 11 (and supported 10 builds),
-    falling back to DWMWA_USE_IMMERSIVE_DARK_MODE so Windows 10 still gets a
-    dark title bar instead of the default light grey. If both fail, the native
-    default title bar is left untouched. All calls are local OS APIs (offline).
-    """
+"""DWM"""
     if sys.platform != 'win32':
         return False
     try:
@@ -194,7 +239,10 @@ class DesktopFileApi:
                 self._authorized_roots.add(self._normalize(root))
         tree = {}
         for current, dirs, files in os.walk(root):
-            dirs[:] = sorted(name for name in dirs if name != '.git')
+            dirs[:] = sorted(
+                name for name in dirs
+                if not should_hide_tree_item(name, os.path.join(current, name))
+            )
             relative = os.path.relpath(current, root)
             node = tree
             if relative != '.':
@@ -202,7 +250,12 @@ class DesktopFileApi:
                     node = node.setdefault(part, {})
             for name in sorted(files):
                 path = os.path.join(current, name)
-                node[name] = {'__desktop_path__': self._authorize(path)}
+                if should_hide_tree_item(name, path):
+                    continue
+                node[name] = {
+                    '__desktop_path__': self._authorize(path),
+                    '__is_executable__': is_executable_path(path),
+                }
         return {'name': os.path.basename(root), 'path': root, 'tree': tree}
 
     def open_folder_dialog(self):

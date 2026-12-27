@@ -174,6 +174,35 @@ pip install -r requirements.txt
 
 ## How to Use
 
+### Settings (`config.json`)
+
+On first launch Boron Code generates a user-editable `config.json` beside the standalone app. In source/development mode, it is beside `launcher.py` in the project root.
+
+| Launch type | `config.json` location |
+| :-- | :-- |
+| Windows standalone | Beside the resolved executable |
+| Linux AppImage | Beside the `.AppImage` file (resolved from `APPIMAGE`) |
+| Other Linux standalone | Beside the resolved executable |
+| macOS `.app` | Beside the `.app` bundle, outside `Contents` |
+| macOS standalone binary | Beside the resolved executable |
+| Source/development | Project root, beside `launcher.py` |
+
+The app folder must be writable, even when a config file already exists. If it is not, startup stops with an error instead of silently saving settings somewhere else. This means a read-only mounted DMG or protected install directory must be copied/moved to a writable location before launch. If no sidecar config exists, Boron Code imports a valid config from the previous per-user location once (`%APPDATA%`, `XDG_CONFIG_HOME`/`~/.config`, or macOS Application Support); an existing sidecar always takes precedence. Partial or malformed values are repaired using defaults.
+
+All settings can be edited with a simple text GUI form from the header toolbar: **Settings → Edit Config (GUI)**. Theme, syntax colors, editor font, and sidebar width controls in the Settings menu also write back automatically. If you edit `config.json` directly on disk, **Settings → Reload config.json** (or **Reload from File** in the form) applies your changes without restarting.
+
+```json
+{
+  "theme": "theme-dark",
+  "syntaxColors": {},
+  "fontSettings": { "fontSize": 14, "bold": false, "italic": false },
+  "sidebarWidth": 240,
+  "workspaceRoot": ""
+}
+```
+
+Set `workspaceRoot` to an absolute folder path to use that folder as the default workspace (empty = the app's build-dependent default workspace root). The workspace root is separate from the config sidecar location. Valid themes: `theme-light`, `theme-dark`, `theme-amoled`. Malformed or partial files are recovered safely with defaults.
+
 ### 1. Windows Application _(recommended for all Windows users)_
 
 > **Note:** x64 CPU architecture is required for this build. x86 may work due to backwards compatibility, but with bugs.
