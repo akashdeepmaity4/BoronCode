@@ -17,7 +17,7 @@ It is intentionally factual and code-oriented. **No secrets/keys shall be stored
 - `launcher.py` - desktop entrypoint (pywebview). Adds `--boron-run-python <script>` execution shim used by frozen builds.
 - `app/app.py` - Flask backend: routes, path safety, run/terminal logic, AI provider calls, workspace watcher wiring/SSE.
 - `app/file_watcher.py` - native filesystem watcher (`watchdog`) with debounce/coalescing; emits batch events to SSE subscribers.
-- `app/config.py` - generates/loads/validates user-editable sidecar `config.json` beside the standalone app or source checkout; migrates known legacy settings once.
+- `app/config.py` - chooses app-adjacent or OS-fallback `config.json`, migrates old keys, validates the exact flat schema, and validates canonical writable storage paths.
 - `app/__init__.py` - package marker (empty).
 - `templates/index.html` - main UI shell (menus, sidebar tree, editor container, AI popup, dialogs). Includes `apiform.html`.
 - `templates/apiform.html` - AI Hub modal fragment (external API + local model/gateway config).
@@ -53,24 +53,12 @@ It is intentionally factual and code-oriented. **No secrets/keys shall be stored
 - `WORKSPACE_ROOT` (backend): frozen executable dir, else repo root.
 - `launcher.py` special mode: `python launcher.py --boron-run-python <script>` executes script via `runpy.run_path(..., run_name='__main__')` (used when no system Python found for frozen run).
 
-### Settings / `config.json` (sidecar, cross-platform)
-- `app/config.py`: `CONFIG_DIR`/`CONFIG_PATH` are computed by `default_config_dir()`, generated or migrated on first run (`load_config`), merged/validated on writes (`save_config`), and exposed over `GET/POST /config` + `POST /config/reload` in `app/app.py`. `WORKSPACE_ROOT` comes from `workspaceRoot` in config (empty = `DEFAULT_WORKSPACE_ROOT`) and the watcher restarts on root change.
-- Sidecar location (Python path resolution):
-
-| OS / launch type | Config location | Path resolution |
-| :-- | :-- | :-- |
-| Windows standalone | Beside the resolved executable (`sys.executable`) | `os.path.realpath(os.path.abspath(sys.executable))`, then parent directory |
-| Windows source | Repo root, beside `launcher.py` | Resolve `app/config.py` to `../launcher.py`, then parent directory |
-| Linux AppImage | Beside the AppImage file | `APPIMAGE` environment path, resolved with `realpath` |
-| Other Linux standalone | Beside the resolved executable | `sys.executable` resolved with `realpath` |
-| Linux source | Repo root, beside `launcher.py` | Resolve `app/config.py` to `../launcher.py`, then parent directory |
-| macOS `.app` | Beside the `.app` bundle, never inside its signed `Contents` tree | Walk executable path for `Contents/MacOS`, then take the bundle's parent directory |
-| macOS standalone/source | Beside the resolved executable / beside `launcher.py` | `sys.executable` for frozen builds; source tree path otherwise |
-
-- The sidecar directory must be writable, including when a `config.json` already exists, because saves use an atomic replacement. Startup fails with a platform dialog when it is not writable; Linux tries `zenity`, `kdialog`, then Tkinter, and falls back to stderr if no dialog is available. Do not silently fall back to a per-user path. A mounted read-only DMG or protected install directory therefore needs to be copied/moved to a writable location before launch.
-- If no sidecar exists, known legacy per-user config paths are checked once: `%APPDATA%\BoronCode\config.json` on Windows, `$XDG_CONFIG_HOME/BoronCode/config.json` (default `~/.config/BoronCode/config.json`) on Linux, and `~/Library/Application Support/BoronCode/config.json` on macOS. A valid legacy file is normalized and copied to the sidecar; otherwise defaults are written. An existing sidecar always wins and legacy files are left untouched.
-- Keys: `theme` (`theme-light|theme-dark|theme-amoled`), `syntaxColors` (token -> `#RRGGBB`), `fontSettings` (`fontSize` 8..72, `bold`, `italic`), `sidebarWidth` (160..800), `workspaceRoot` (absolute folder path or `""`).
-- UI: header **Settings → Edit Config (GUI)** opens `#config-editor-panel` (text/JSON form in `templates/index.html`), wired in `static/js/main.js` (`populateConfigForm`, `saveConfigForm`, `reloadConfigForm`). Theme/syntax/font/sidebar controls also write back via `persistConfig`; `window.__BORON_CONFIG__` and `window.__BORON_CONFIG_PATH__` are injected on page render.
+### Settings / `config.json` (flat schema)
+- OS is classified once in `app/config.py` as `win32`, `darwin`, or `linux`. Frozen Windows/Linux use `dirname(sys.executable)`; source mode uses the repo root beside `launcher.py`; a macOS `.app` stores config beside the bundle (parent of `.app`, outside `Contents`). If the primary directory is unwritable, use `%APPDATA%`, `$XDG_CONFIG_HOME` or `~/.config`, or `~/Library/Application Support` respectively.
+- Exact keys/defaults: `storage_path` (real config directory; no nested `storage`), `theme` (`dark|light|amoled`), `font_size` (`8..72`, default `15`), and `bold` (boolean, default `false`). Partial existing files retain valid keys and fill defaults; unknown keys are removed. Migrate `workspaceRoot` to `storage_path`, old `theme-*` values to plain theme values, and nested `fontSettings.fontSize`/`bold` to flat `font_size`/`bold`.
+- `storage_path` is canonicalized with `realpath`, must be an existing absolute writable directory, and cannot be a filesystem/drive root. App/config directories are allowed. `GET/POST /config` + `POST /config/reload` re-apply it as `WORKSPACE_ROOT` and restart the watcher on changes.
+- `Ctrl+K` then `O` persists a picked folder when its native result provides an absolute path. Browser handles without a real path remain session-only and show a notice. Settings form lives in `#config-editor-panel`; theme/font size/bold are also persisted by controls.
+- Explorer filtering: backend/desktop host hide `.git`, `config.json`, the running executable basename, and host-classified executable files; file metadata uses `is_executable` (POSIX execute permission or Windows executable extension). The UI applies the same filters and guards open/rename/delete actions. Browser handles do not expose executable permissions, so the UI must not guess that metadata.
 
 ## 4) Backend (`app/app.py`)
 

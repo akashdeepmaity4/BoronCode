@@ -16,8 +16,6 @@ if __name__ == "__main__" and len(sys.argv) == 3 and sys.argv[1] == '--boron-run
 import threading
 import webview
 
-from app.config import ConfigPathError
-
 
 def _show_config_startup_error(message):
     """Show a platform dialog when possible, with stderr as the final fallback."""
@@ -67,18 +65,23 @@ def _show_config_startup_error(message):
 
 
 try:
+    # Import inside this guarded block: config module initialization can fail
+    # while selecting its app-dir/OS fallback, before the class is importable.
+    from app.config import ConfigPathError
     from app.app import (
         app, is_executable_path, move_to_system_trash, should_hide_tree_item,
     )
 
     print("Successfully imported app and DesktopApi from app.app")
-except ConfigPathError as e:
-    _show_config_startup_error(str(e))
-    sys.exit(1)
-except ImportError as e:
-    print(f"Import error: {e}")
-    print("Files in current directory:", os.listdir("."))
-    sys.exit(1)
+except Exception as e:
+    if e.__class__.__name__ == 'ConfigPathError':
+        _show_config_startup_error(str(e))
+        sys.exit(1)
+    if isinstance(e, ImportError):
+        print(f"Import error: {e}")
+        print("Files in current directory:", os.listdir("."))
+        sys.exit(1)
+    raise
 
 
 def _dwm_colorref(hex_color):
@@ -105,7 +108,7 @@ def _find_boron_hwnd():
 
 
 def apply_titlebar_theme(bg_hex, text_hex, is_dark):
-"""DWM"""
+    """Apply native Windows titlebar colors, or no-op on other platforms."""
     if sys.platform != 'win32':
         return False
     try:

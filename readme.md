@@ -176,32 +176,30 @@ pip install -r requirements.txt
 
 ### Settings (`config.json`)
 
-On first launch Boron Code generates a user-editable `config.json` beside the standalone app. In source/development mode, it is beside `launcher.py` in the project root.
+On first launch Boron Code generates a user-editable `config.json` beside the standalone app. In source/development mode, it is beside `launcher.py` in the project root. If that directory is not writable, Boron Code uses the OS config directory instead: `%APPDATA%` on Windows, `$XDG_CONFIG_HOME` (or `~/.config`) on Linux, and `~/Library/Application Support` on macOS.
 
 | Launch type | `config.json` location |
 | :-- | :-- |
-| Windows standalone | Beside the resolved executable |
-| Linux AppImage | Beside the `.AppImage` file (resolved from `APPIMAGE`) |
-| Other Linux standalone | Beside the resolved executable |
-| macOS `.app` | Beside the `.app` bundle, outside `Contents` |
-| macOS standalone binary | Beside the resolved executable |
+| Windows standalone | Beside `sys.executable`; `%APPDATA%` fallback if not writable |
+| Linux standalone / AppImage | Beside `sys.executable`; `$XDG_CONFIG_HOME` or `~/.config` fallback |
+| macOS `.app` | Beside the `.app` bundle, outside `Contents`; Application Support fallback |
+| macOS standalone binary | Beside `sys.executable`; Application Support fallback |
 | Source/development | Project root, beside `launcher.py` |
 
-The app folder must be writable, even when a config file already exists. If it is not, startup stops with an error instead of silently saving settings somewhere else. This means a read-only mounted DMG or protected install directory must be copied/moved to a writable location before launch. If no sidecar config exists, Boron Code imports a valid config from the previous per-user location once (`%APPDATA%`, `XDG_CONFIG_HOME`/`~/.config`, or macOS Application Support); an existing sidecar always takes precedence. Partial or malformed values are repaired using defaults.
+If the app directory is read-only, config falls back to the OS config directory. A compatible config found beside the app is migrated into that fallback once. Existing valid values are retained, missing values get defaults, and unknown keys are removed.
 
-All settings can be edited with a simple text GUI form from the header toolbar: **Settings → Edit Config (GUI)**. Theme, syntax colors, editor font, and sidebar width controls in the Settings menu also write back automatically. If you edit `config.json` directly on disk, **Settings → Reload config.json** (or **Reload from File** in the form) applies your changes without restarting.
+The flat settings can be edited from **Settings → Edit Config (GUI)**. Theme, editor font size, and bold controls also write back automatically. If you edit `config.json` directly on disk, **Settings → Reload config.json** (or **Reload from File** in the form) applies your changes without restarting.
 
 ```json
 {
-  "theme": "theme-dark",
-  "syntaxColors": {},
-  "fontSettings": { "fontSize": 14, "bold": false, "italic": false },
-  "sidebarWidth": 240,
-  "workspaceRoot": ""
+   "storage_path": "<config folder>",
+   "theme": "dark",
+   "font_size": 15,
+   "bold": false
 }
 ```
 
-Set `workspaceRoot` to an absolute folder path to use that folder as the default workspace (empty = the app's build-dependent default workspace root). The workspace root is separate from the config sidecar location. Valid themes: `theme-light`, `theme-dark`, `theme-amoled`. Malformed or partial files are recovered safely with defaults.
+`storage_path` is the active workspace and defaults to the config folder itself (there is no extra `storage/` directory). Choosing a folder with **Ctrl+K → Ctrl+O** saves its canonical absolute path; sandboxed browser folder pickers do not provide one, so that selection is session-only and a notice is shown. Valid themes: `dark`, `light`, `amoled`. The config contains exactly the four fields shown above.
 
 ### 1. Windows Application _(recommended for all Windows users)_
 

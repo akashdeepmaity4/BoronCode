@@ -170,9 +170,6 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       window.__BORON_CONFIG__ = data.config;
       populateConfigForm(data.config, data.path);
-      if (data.rootChanged) {
-        window.dispatchEvent(new CustomEvent('boron-config-reloaded', { detail: data }));
-      }
       showStatus('Storage folder saved to config.json: ' + data.storage_path, 'success');
       return true;
     } catch (err) {
@@ -1121,7 +1118,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   async function renameTreeEntry(entry, newName) {
     if (!entry || !newName || /[\\/]/.test(newName) || newName === '.' || newName === '..'
-      || newName.toLowerCase() === '.git') {
+      || isHiddenExplorerItem(newName, null)) {
       showStatus('The new name is invalid.', 'error');
       return false;
     }
@@ -1209,6 +1206,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   async function deleteTreeEntry(entry) {
     if (!entry) return;
+    if (isHiddenExplorerItem(entry.name, entry.node)) return;
     const relPath = entry.relPath;
     const absolutePath = entry.node && entry.node.desktopPath
       ? entry.node.desktopPath : absoluteForRel(relPath);
@@ -2379,7 +2377,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const executableName = insensitive
       ? EXPLORER_EXECUTABLE_NAME.toLowerCase()
       : EXPLORER_EXECUTABLE_NAME;
-    return comparable.startsWith('.git')
+    return comparable === '.git'
       || comparable === 'config.json'
       || (executableName && comparable === executableName)
       || Boolean(node && node.is_executable)
@@ -3765,6 +3763,31 @@ document.addEventListener('DOMContentLoaded', () => {
       // EventSource reconnects automatically; deliberately no polling.
     };
   }
+
+  window.addEventListener('boron-config-reloaded', (event) => {
+    const detail = event && event.detail;
+    if (!detail || !detail.rootChanged) return;
+    // A settings-form storage_path change selects a new default project root.
+    // Do not keep showing the old folder under a watcher now attached elsewhere.
+    currentRootDir = null;
+    currentRootPath = null;
+    currentTreeProvider = 'none';
+    currentRootHandle = null;
+    currentTreeData = null;
+    currentTreeRootName = '';
+    treeRootContainerEl = null;
+    treePathIndex = new Map();
+    selectedFolderRel = null;
+    selectedTreeRel = null;
+    closeExplorerContextMenu();
+    if (treeView) treeView.replaceChildren();
+    updateExplorerFilterEnabled();
+    updateFolderSelection();
+    updateExplorerSelection();
+    disconnectWorkspaceEvents();
+    connectWorkspaceEvents();
+    showStatus('Default storage folder changed. Reopen a folder to display its files.', 'success');
+  });
 
   function disconnectWorkspaceEvents() {
     if (workspaceEventSource) {

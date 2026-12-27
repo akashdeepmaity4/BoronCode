@@ -207,7 +207,7 @@ def config_settings():
         if 'storage_path' in data:
             try:
                 data['storage_path'] = validate_storage_path(data['storage_path'])
-            except ValueError as error:
+            except (OSError, ValueError) as error:
                 return jsonify({'status': 'error', 'message': str(error)}), 400
         try:
             CONFIG = save_config(data)
@@ -260,7 +260,7 @@ def is_executable_path(path):
 def should_hide_tree_item(name, path=None):
     """Apply server/host explorer exclusions consistently for tree entries."""
     normalized_name = name.casefold() if OS_KIND in {'win32', 'darwin'} else name
-    if normalized_name.startswith('.git') or normalized_name == 'config.json':
+    if normalized_name == '.git' or normalized_name == 'config.json':
         return True
     executable_name = EXECUTABLE_BASENAME.casefold() if OS_KIND in {'win32', 'darwin'} else EXECUTABLE_BASENAME
     if normalized_name == executable_name:
