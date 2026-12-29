@@ -20,7 +20,7 @@ import threading
 import webview
 
 try:
-    from app.app import app, move_to_system_trash
+    from app.app import BinaryFileError, app, move_to_system_trash, read_text_file
 
     print("Successfully imported app and DesktopApi from app.app")
 except ImportError as e:
@@ -184,8 +184,13 @@ class DesktopFileApi:
         if not selected:
             return None
         path = self._authorize(selected[0])
-        with open(path, 'r', encoding='utf-8') as source:
-            return {'path': path, 'name': os.path.basename(path), 'content': source.read()}
+        try:
+            content = read_text_file(path)
+        except BinaryFileError as error:
+            return {'status': 'error', 'binary': True, 'message': str(error)}
+        except (OSError, UnicodeError) as error:
+            return {'status': 'error', 'message': str(error)}
+        return {'path': path, 'name': os.path.basename(path), 'content': content}
 
     def _folder_tree(self, root, authorize_root=True):
         """Build the tree payload for an opened/created project root."""
@@ -309,8 +314,9 @@ class DesktopFileApi:
         if not isinstance(path, str) or not self._is_authorized(path):
             return {'status': 'error', 'message': 'File was not selected by the user.'}
         try:
-            with open(path, 'r', encoding='utf-8') as source:
-                return {'status': 'success', 'content': source.read()}
+            return {'status': 'success', 'content': read_text_file(path)}
+        except BinaryFileError as error:
+            return {'status': 'error', 'binary': True, 'message': str(error)}
         except (OSError, UnicodeError) as error:
             return {'status': 'error', 'message': str(error)}
 

@@ -5,12 +5,14 @@ Or via launcher.py for the pywebview desktop window.
 """
 
 from flask import Flask, render_template, request, jsonify
+import codecs
 import glob
 import os
 import subprocess
 import shutil
 import shlex
 import sys
+import unicodedata
 import tempfile
 import html
 import urllib.request
@@ -168,6 +170,57 @@ def is_safe_relative_path(path_str):
     if any(p == '..' for p in parts):
         return False
     return True
+
+
+BINARY_SNIFF_BYTES = 50
+_ALLOWED_CONTROL_CHARACTERS = frozenset(('\t', '\n', '\r', '\ufeff'))
+
+
+class BinaryFileError(ValueError):
+    """Raised when an extension-less file contains binary content."""
+
+
+def has_file_extension(path):
+    """True when the basename has an extension (leading-dot dotfiles count as extension-less)."""
+    return bool(os.path.splitext(os.path.basename(path))[1])
+
+
+def looks_like_binary(sample):
+    """True if the sample has NUL bytes, non-printable control chars, or invalid UTF-8."""
+    if b'\x00' in sample:
+        return True
+    decoder = codecs.getincrementaldecoder('utf-8')('strict')
+    try:
+        text = decoder.decode(sample, final=False)
+    except UnicodeDecodeError:
+        return True
+    return any(
+        unicodedata.category(ch) == 'Cc' and ch not in _ALLOWED_CONTROL_CHARACTERS
+        for ch in text
+    )
+
+
+def read_text_file(path):
+    """Read a UTF-8 file, refusing binary content in extension-less files.
+
+    Only the first 50 bytes are sniffed; extension-less files that pass the check
+    are always opened as plain text.
+    """
+    with open(path, 'rb') as source:
+        sample = source.read(BINARY_SNIFF_BYTES)
+        if not has_file_extension(path) and looks_like_binary(sample):
+            raise BinaryFileError(
+                f'Cannot open "{os.path.basename(path)}": binary content detected in the '
+                'first 50 bytes (null bytes or non-printable control characters). '
+                'Extension-less files are opened as plain text only, so this file was not opened.'
+            )
+        raw = sample + source.read()
+    try:
+        return raw.decode('utf-8')
+    except UnicodeDecodeError:
+        if not has_file_extension(path):
+            return raw.decode('utf-8', errors='replace')
+        raise
 
 
 @app.route('/')
@@ -363,9 +416,10 @@ def read_file():
         return jsonify({'status': 'error', 'message': 'File not found.'}), 404
 
     try:
-        with open(file_path, 'r', encoding='utf-8') as f:
-            content = f.read()
+        content = read_text_file(file_path)
         return jsonify({'status': 'success', 'content': content, 'path': file_path})
+    except BinaryFileError as e:
+        return jsonify({'status': 'error', 'binary': True, 'message': str(e)}), 400
     except Exception as e:
         return jsonify({'status': 'error', 'message': str(e)}), 500
 

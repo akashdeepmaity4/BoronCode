@@ -2,7 +2,9 @@
 
 # BORON CODE
 
-Lightweight, low-storage code editor built on **Monaco Editor** with an offline fallback using **CodeJar + Prism.js**, a native OS terminal launcher rooted at the project folder, an inbuilt **C compiler** (yes, under 20 MB), a **Python interpreter**, a **File Tree**, a custom UI, and custom syntax highlighting for every coding language — all in **under 20 MB**, with a **30 MB self-cleaning runtime environment** and **no Electron overhead**.
+A lightweight Code Editor with built-in IDE features.
+
+Built using **Monaco Editor** as its main editor with an offline fallback using **CodeJar + Prism.js**, a native OS terminal launcher rooted at the project folder, an inbuilt **C compiler** (yes, under 25 MB), a **Python interpreter**, a **File Tree**, a custom UI, and custom syntax highlighting for every coding language — all in **under 25 MB**, with a **30 MB self-cleaning runtime environment** and **no Electron overhead**.
 
 [![Python](https://img.shields.io/badge/python-3670A0?style=for-the-badge&logo=python&logoColor=ffdd54)](https://python.org)
 [![Bash](https://img.shields.io/badge/Bash-1f425f?style=for-the-badge&logo=gnu-bash&logoColor=white)](https://www.gnu.org/software/bash/)

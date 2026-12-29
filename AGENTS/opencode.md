@@ -110,6 +110,7 @@ General response shape: `{ "status": "success"|"error"|"warning"|..., ... }` (va
   - creates destination parent dirs if needed; `shutil.move`.
 - `POST /read-file` body `{path}`
   - blocks `.git`; resolves inside workspace; must exist; reads UTF-8; returns `{status, content, path}`.
+  - for extension-less files, sniffs the first 50 bytes for NUL or non-printable control characters (or invalid UTF-8); binary content returns `{status:'error', binary:true, message}` with HTTP 400 and refuses to open the file, while non-binary files open as plain text.
 - `GET /list-workspace`
   - lists one level of `WORKSPACE_ROOT` (skips names starting `.git`), sorted entries `{name, isDir}`.
 
@@ -247,7 +248,7 @@ General response shape: `{ "status": "success"|"error"|"warning"|..., ... }` (va
 - `write_file(path, content)`: requires previously authorized path and string content; writes UTF-8 (creates parent dirs if inside authorized root); returns status.
 - `delete_file(path)`: requires authorized path; `os.remove`; de-authorizes path.
 - `delete_path(path)`: validates path, blocks `.git`, refuses deleting a root itself and requires path under authorized root, moves to OS trash via `app.move_to_system_trash`, returns status.
-- `read_file(path)`: requires authorized path; reads UTF-8 and returns content.
+- `read_file(path)`: requires authorized path; reads UTF-8 and returns content; refuses binary extension-less files with `{status:'error', binary:true, message}` (same 50-byte sniff as `/read-file`). `open_file_dialog()` uses the same reader.
 - `move_path(source, destination)`: validates source/destination, requires both authorized/under root, prevents moving folder into itself, rejects existing destination, `shutil.move`, rewrites authorized file entries for moved paths, ensures destination file is authorized.
 
 ## 7) Frontend (`templates/index.html`, `static/js/main.js`, `static/js/fallback-editor.js`)

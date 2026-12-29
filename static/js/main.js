@@ -108,7 +108,6 @@ document.addEventListener('DOMContentLoaded', () => {
   const fontSizeInput = el('fontSizeInput');
   const applyFontSizeBtn = el('applyFontSizeBtn');
   const boldToggle = el('boldToggle');
-  const italicToggle = el('italicToggle');
 
   // ---- Persisted UI preferences ----
   const THEME_STORAGE_KEY = 'boron.theme';
@@ -241,7 +240,6 @@ document.addEventListener('DOMContentLoaded', () => {
     return {
       fontSize: Number.isFinite(parsedSize) ? Math.min(72, Math.max(8, parsedSize)) : 14,
       bold: Boolean(boldToggle && boldToggle.checked),
-      italic: Boolean(italicToggle && italicToggle.checked),
     };
   }
 
@@ -255,7 +253,7 @@ document.addEventListener('DOMContentLoaded', () => {
     monacoEditor.updateOptions({
       fontSize: settings.fontSize,
       fontWeight: settings.bold ? 'bold' : 'normal',
-      fontStyle: settings.italic ? 'italic' : 'normal',
+      fontStyle: 'normal',
     });
   }
 
@@ -270,7 +268,6 @@ document.addEventListener('DOMContentLoaded', () => {
         fontSizeInput.value = String(size);
       }
       if (boldToggle && typeof parsed.bold === 'boolean') boldToggle.checked = parsed.bold;
-      if (italicToggle && typeof parsed.italic === 'boolean') italicToggle.checked = parsed.italic;
     } catch (err) { }
   }
 
@@ -535,9 +532,124 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function extOf(name) {
-    if (!name) return 'py';
-    const i = name.lastIndexOf('.');
-    return i >= 0 ? name.slice(i + 1).toLowerCase() : 'py';
+    if (!name) return '';
+    const base = String(name).split(/[\\/]/).pop();
+    const i = base.lastIndexOf('.');
+    return i > 0 ? base.slice(i + 1).toLowerCase() : '';
+  }
+
+  const BINARY_SNIFF_BYTES = 50;
+  const ALLOWED_CONTROL_CODES = new Set([0x09, 0x0a, 0x0d]);
+
+  function hasFileExtension(name) {
+    return extOf(name) !== '';
+  }
+
+  function binaryWarningMessage(name) {
+    return `Cannot open "${name || 'this file'}": binary content detected in the first 50 bytes ` +
+      '(null bytes or non-printable control characters). ' +
+      'Extension-less files are opened as plain text only, so this file was not opened.';
+  }
+
+  function isBinarySample(bytes) {
+    for (let i = 0; i < bytes.length; i++) {
+      const code = bytes[i];
+      if (code === 0 || (code < 0x20 && !ALLOWED_CONTROL_CODES.has(code)) || code === 0x7f) {
+        return true;
+      }
+    }
+    // Decode a conservative prefix so a multi-byte character split at the 50-byte
+    // boundary is not mistaken for invalid UTF-8.
+    const safeLength = Math.max(0, bytes.length - 3);
+    try {
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, safeLength));
+      for (const ch of text) {
+        const cp = ch.codePointAt(0);
+        if (cp >= 0x7f && cp <= 0x9f) return true;
+        if (cp < 0x20 && !ALLOWED_CONTROL_CODES.has(cp)) return true;
+      }
+      return false;
+    } catch (err) {
+      return true;
+    }
+  }
+
+  function showBinaryFileWarning(message) {
+    showStatus(message, 'warn');
+    const overlay = document.createElement('div');
+    overlay.className = 'tab-close-dialog';
+    overlay.setAttribute('role', 'alertdialog');
+    overlay.setAttribute('aria-modal', 'true');
+
+    const card = document.createElement('div');
+    card.className = 'tab-close-dialog-card';
+
+    const title = document.createElement('div');
+    title.className = 'tab-close-dialog-title';
+    title.textContent = 'Binary file not opened';
+
+    const body = document.createElement('div');
+    body.className = 'tab-close-dialog-message';
+    body.textContent = message;
+
+    const actions = document.createElement('div');
+    actions.className = 'tab-close-dialog-actions';
+    const okButton = document.createElement('button');
+    okButton.className = 'tab-dialog-button primary';
+    okButton.type = 'button';
+    okButton.textContent = 'OK';
+
+    const close = () => {
+      overlay.remove();
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape' || event.key === 'Enter') {
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+      }
+    };
+    okButton.addEventListener('click', close);
+    overlay.addEventListener('click', (event) => { if (event.target === overlay) close(); });
+
+    actions.appendChild(okButton);
+    card.append(title, body, actions);
+    overlay.appendChild(card);
+    document.body.appendChild(overlay);
+    document.addEventListener('keydown', onKeyDown, true);
+    okButton.focus();
+  }
+
+  function readFileAsText(file) {
+    if (typeof file.text === 'function') return file.text();
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(reader.error || new Error('File read failed.'));
+      reader.readAsText(file);
+    });
+  }
+
+  async function readFileWithBinaryCheck(file) {
+    if (file && !hasFileExtension(file.name) && typeof file.slice === 'function'
+      && typeof file.arrayBuffer === 'function') {
+      const bytes = new Uint8Array(await file.slice(0, BINARY_SNIFF_BYTES).arrayBuffer());
+      if (isBinarySample(bytes)) {
+        const message = binaryWarningMessage(file.name);
+        showBinaryFileWarning(message);
+        return { blocked: true, message };
+      }
+    }
+    return { blocked: false, content: await readFileAsText(file) };
+  }
+
+  function handleFileReadResultError(result, fallbackMessage) {
+    if (result && result.binary) {
+      showBinaryFileWarning(result.message || fallbackMessage);
+      return;
+    }
+    showStatus((result && result.message) || fallbackMessage, 'error');
   }
 
   async function handleJsonResponse(res) {
@@ -698,7 +810,7 @@ document.addEventListener('DOMContentLoaded', () => {
               automaticLayout: true,
               fontSize: getFontSettingsFromControls().fontSize,
               fontWeight: boldToggle && boldToggle.checked ? 'bold' : 'normal',
-              fontStyle: italicToggle && italicToggle.checked ? 'italic' : 'normal',
+              fontStyle: 'normal',
               minimap: { enabled: true },
               scrollBeyondLastLine: true,
               renderWhitespace: 'selection',
@@ -789,8 +901,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const options = {
       fontSize: size >= 8 && size <= 72 ? size : 14,
       fontWeight: boldToggle && boldToggle.checked ? 'bold' : 'normal',
+      fontStyle: 'normal',
     };
-    options.fontStyle = italicToggle && italicToggle.checked ? 'italic' : 'normal';
     fallbackEditor.setOptions(options);
   }
 
@@ -1311,6 +1423,10 @@ document.addEventListener('DOMContentLoaded', () => {
       try {
         const result = await window.pywebview.api.open_file_dialog();
         if (!result) return;
+        if (result.status === 'error') {
+          handleFileReadResultError(result, 'Could not open file.');
+          return;
+        }
         openFileDocument(result.path, null, result.name, null, result.content);
         showStatus('Opened: ' + result.path);
       } catch (err) { showStatus('Could not open file: ' + err, 'error'); }
@@ -1321,7 +1437,9 @@ document.addEventListener('DOMContentLoaded', () => {
         const [handle] = await window.showOpenFilePicker({ multiple: false });
         if (!handle) return;
         const file = await handle.getFile();
-        openFileDocument(null, handle, file.name, null, await file.text());
+        const read = await readFileWithBinaryCheck(file);
+        if (read.blocked) return;
+        openFileDocument(null, handle, file.name, null, read.content);
         showStatus('Opened: ' + file.name);
         return;
       } catch (err) {
@@ -1575,17 +1693,18 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   if (filePicker) {
-    filePicker.addEventListener('change', (e) => {
+    filePicker.addEventListener('change', async (e) => {
       const file = e.target.files && e.target.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = (ev) => {
-
-        openFileDocument(file.path ? normalizePath(file.path) : null, null, file.name, null, ev.target.result);
-        showStatus(activeFile.path ? ('Opened: ' + activeFile.path) : ('Opened: ' + file.name + ' (unsaved — Save As to write to disk)'));
-      };
-      reader.readAsText(file);
       filePicker.value = '';
+      if (!file) return;
+      try {
+        const read = await readFileWithBinaryCheck(file);
+        if (read.blocked) return;
+        openFileDocument(file.path ? normalizePath(file.path) : null, null, file.name, null, read.content);
+        showStatus(activeFile.path ? ('Opened: ' + activeFile.path) : ('Opened: ' + file.name + ' (unsaved — Save As to write to disk)'));
+      } catch (err) {
+        showStatus('Could not read file: ' + err, 'error');
+      }
     });
   }
 
@@ -1917,11 +2036,6 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
   if (boldToggle) boldToggle.addEventListener('change', () => {
-    applyMonacoFontSettings();
-    applyFallbackEditorOptions();
-    saveFontSettingsPreference();
-  });
-  if (italicToggle) italicToggle.addEventListener('change', () => {
     applyMonacoFontSettings();
     applyFallbackEditorOptions();
     saveFontSettingsPreference();
@@ -2514,15 +2628,22 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function openTreeFileNode(node, key, shouldFocus = false) {
     if (node.fileHandle) {
-      node.fileHandle.getFile().then(file => file.text()).then(content => {
-        openFileDocument(null, node.fileHandle, key, node.parentHandle, content, shouldFocus);
-        showStatus('Opened: ' + key);
-      }).catch(err => showStatus('Could not read file: ' + err, 'error'));
+      node.fileHandle.getFile()
+        .then(readFileWithBinaryCheck)
+        .then(read => {
+          if (read.blocked) return;
+          openFileDocument(null, node.fileHandle, key, node.parentHandle, read.content, shouldFocus);
+          showStatus('Opened: ' + key);
+        })
+        .catch(err => showStatus('Could not read file: ' + err, 'error'));
       return;
     }
     if (node.desktopPath && window.pywebview && window.pywebview.api && window.pywebview.api.read_file) {
       window.pywebview.api.read_file(node.desktopPath).then(result => {
-        if (result.status !== 'success') throw new Error(result.message || 'Could not read file.');
+        if (result.status !== 'success') {
+          handleFileReadResultError(result, 'Could not read file.');
+          return;
+        }
         openFileDocument(node.desktopPath, null, key, null, result.content, shouldFocus);
         showStatus('Opened: ' + node.desktopPath);
       }).catch(err => showStatus('Could not read file: ' + err, 'error'));
@@ -2538,7 +2659,10 @@ document.addEventListener('DOMContentLoaded', () => {
       })
         .then(handleJsonResponse)
         .then(data => {
-          if (data.status !== 'success') throw new Error(data.message || 'Could not read file.');
+          if (data.status !== 'success') {
+            handleFileReadResultError(data, 'Could not read file.');
+            return;
+          }
           openFileDocument(data.path || node.desktopPath, null, key, null, data.content, shouldFocus);
           showStatus('Opened: ' + (data.path || node.desktopPath));
         })
@@ -2551,13 +2675,12 @@ document.addEventListener('DOMContentLoaded', () => {
       showStatus(key + ' was created outside the editor and cannot be opened until the folder is reopened.', 'warn');
       return;
     }
-    const reader = new FileReader();
-    reader.onload = (ev) => {
+    readFileWithBinaryCheck(node.fileObj).then(read => {
+      if (read.blocked) return;
       const pathVal = node.fileObj ? (node.fileObj.path || node.fileObj.webkitRelativePath) : null;
-      openFileDocument(pathVal ? normalizePath(pathVal) : null, null, key, null, ev.target.result, shouldFocus);
+      openFileDocument(pathVal ? normalizePath(pathVal) : null, null, key, null, read.content, shouldFocus);
       showStatus('Opened: ' + (activeFile.path || key));
-    };
-    reader.readAsText(node.fileObj);
+    }).catch(err => showStatus('Could not read file: ' + err, 'error'));
   }
 
   function buildTreeNodes(nodeObj, depth = 0, parentRel = '') {
